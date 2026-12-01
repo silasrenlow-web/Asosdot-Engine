@@ -407,5 +407,69 @@ func _init() -> void:
 	check(dab_us < 30000, "a dab on %d faces at 2048 px is quick (%d us)" % [p.get_face_count(), dab_us])
 	check(commit_ms < 2000, "commit is quick (%d ms)" % commit_ms)
 
+	# Layers: compositing.
+	var grey := white_image(8)
+	grey.fill(Color(0.5, 0.5, 0.5, 1))
+	var top_img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	top_img.fill(Color(0, 0, 0, 0))
+	top_img.set_pixel(1, 1, Color(1, 0, 0, 1))
+	top_img.set_pixel(2, 2, Color(1, 0, 0, 0.5))
+	var layer_d := {"image": top_img, "visible": true, "opacity": 1.0, "blend": MeshPainter.LAYER_NORMAL}
+	var flat := MeshPainter.composite_layers(grey, [layer_d])
+	check(flat.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0, 1)), "an opaque layer pixel covers the background")
+	check(flat.get_pixel(0, 0).is_equal_approx(grey.get_pixel(0, 0)), "transparent layer pixels show the background")
+	var half := flat.get_pixel(2, 2)
+	check(absf(half.r - 0.75) < 0.01 and absf(half.g - 0.25) < 0.01, "a half transparent pixel mixes with the background")
+	layer_d["visible"] = false
+	check(MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1).is_equal_approx(grey.get_pixel(0, 0)), "a hidden layer does not show")
+	layer_d["visible"] = true
+	layer_d["opacity"] = 0.5
+	check(absf(MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1).r - 0.75) < 0.01, "layer opacity scales it")
+	layer_d["opacity"] = 1.0
+	layer_d["blend"] = MeshPainter.LAYER_MULTIPLY
+	var mult := MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1)
+	check(absf(mult.r - 0.5) < 0.01 and mult.g < 0.01, "multiply blend (%s)" % str(mult))
+	layer_d["blend"] = MeshPainter.LAYER_NORMAL
+	var into := white_image(8)
+	into.fill(Color.BLUE)
+	MeshPainter.composite_layers(grey, [layer_d], Rect2i(0, 0, 2, 2), into)
+	check(into.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0, 1)) and into.get_pixel(5, 5).is_equal_approx(Color.BLUE), "compositing a region leaves the rest of the destination")
+	var see_through := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	see_through.fill(Color(0, 0, 0, 0))
+	var two := MeshPainter.composite_layers(see_through, [layer_d])
+	check(two.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0, 1)) and two.get_pixel(0, 0).a == 0.0, "a layer over a see-through background keeps its colour")
+
+	# Layers: painting on a transparent layer.
+	p = MeshPainter.new()
+	p.load_mesh(to_array_mesh(sphere))
+	p.smart_unwrap()
+	hit = p.intersect_ray(Vector3(0, 0, 3), Vector3(0, 0, -1))
+	var layer_img := Image.create_empty(256, 256, false, Image.FORMAT_RGBA8)
+	layer_img.fill(Color(0, 0, 0, 0))
+	brush = MeshPaintBrush.new()
+	brush.color = Color(1, 0.2, 0.1)
+	brush.hardness = 1.0
+	p.begin_stroke()
+	p.paint_dab(layer_img, brush, hit["position"], 0.15, Vector3(0, 0, 3), Vector3.UP)
+	p.end_stroke()
+	var spot := pixel_at(layer_img, p.get_uv_at(hit["face"], hit["barycentric"]))
+	check(absf(spot.a - 1.0) < 0.01 and absf(spot.r - 1.0) < 0.01 and absf(spot.g - 0.2) < 0.02, "painting on a transparent layer lays down the colour, not a darkened one (%s)" % str(spot))
+	var untouched := layer_img.get_pixel(0, 255)
+	check(untouched.a == 0.0, "the layer stays transparent elsewhere")
+	brush.blend_mode = MeshPaintBrush.BLEND_MULTIPLY
+	brush.color = Color(0.1, 0.9, 0.3)
+	var multi_img := Image.create_empty(256, 256, false, Image.FORMAT_RGBA8)
+	multi_img.fill(Color(0, 0, 0, 0))
+	p.begin_stroke()
+	p.paint_dab(multi_img, brush, hit["position"], 0.15, Vector3(0, 0, 3), Vector3.UP)
+	p.end_stroke()
+	spot = pixel_at(multi_img, p.get_uv_at(hit["face"], hit["barycentric"]))
+	check(absf(spot.a - 1.0) < 0.01 and absf(spot.g - 0.9) < 0.02, "a multiply stroke on an empty layer paints the colour (%s)" % str(spot))
+	brush.blend_mode = MeshPaintBrush.BLEND_ERASE
+	p.begin_stroke()
+	p.paint_dab(layer_img, brush, hit["position"], 0.15, Vector3(0, 0, 3), Vector3.UP)
+	p.end_stroke()
+	check(pixel_at(layer_img, p.get_uv_at(hit["face"], hit["barycentric"])).a < 0.01, "erasing a layer makes it see-through again")
+
 	print("%d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)

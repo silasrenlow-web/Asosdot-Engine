@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/object/undo_redo.h"
 #include "editor/plugins/editor_plugin.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/gui/control.h"
@@ -49,6 +50,7 @@ class ItemList;
 class Label;
 class LineEdit;
 class MenuButton;
+class TabContainer;
 class OptionButton;
 class VBoxContainer;
 class MeshPaintEditorPlugin;
@@ -153,17 +155,39 @@ private:
 		UV_FLIP_V,
 	};
 
-	// One painted texture: a material channel with a live image while painting, saved as a
-	// PNG that the material then uses.
+	// A paint layer above the background of a texture: transparent until painted on, shown
+	// over what is below with its opacity and blend mode.
+	struct PaintSub {
+		String name;
+		Ref<Image> image;
+		bool visible = true;
+		float opacity = 1.0;
+		int blend = 0; // MeshPainter::LayerBlend
+		String path; // PNG in the layers folder.
+		bool dirty = true; // Painted since it was last saved.
+	};
+
+	// One material channel's texture: the Background (the texture the material had, or a new
+	// one) with paint layers over it. The material shows the flattened result, so the game
+	// pays for one texture whatever the number of layers. The flattened PNG is what the
+	// material uses; the background and every layer are kept as PNGs in a layers folder so
+	// they can be painted on again after the scene is closed.
 	struct PaintLayer {
 		Ref<BaseMaterial3D> material;
 		MeshPainter::Channel channel = MeshPainter::CHANNEL_ALBEDO;
-		Ref<Image> image;
+		Ref<Image> image; // The background.
+		Ref<Image> composite; // Background and layers flattened; unused while there are no layers.
 		Ref<ImageTexture> live;
 		Ref<Texture2D> file_texture;
-		String path;
-		bool dirty = false; // Painted since it was last saved.
+		String path; // The flattened PNG.
+		String base_path; // The background's PNG, once there are layers.
+		bool dirty = false; // The flattened image changed since it was last saved.
+		bool base_dirty = false;
 		bool upload = false; // The live texture needs the image again.
+		Rect2i dirty_rect; // What changed since the last upload.
+		LocalVector<PaintSub> subs; // Bottom first.
+		int active = -1; // The layer painted on: -1 is the background.
+		int next_id = 1;
 	};
 
 	MeshInstance3D *node = nullptr;
@@ -235,6 +259,20 @@ private:
 	EditorResourcePicker *material_picker = nullptr;
 	LineEdit *slot_name_edit = nullptr;
 	EditorInspector *material_inspector = nullptr;
+	ItemList *layer_list = nullptr;
+	Button *layer_add_button = nullptr;
+	Button *layer_duplicate_button = nullptr;
+	Button *layer_delete_button = nullptr;
+	Button *layer_up_button = nullptr;
+	Button *layer_down_button = nullptr;
+	CheckBox *layer_visible_check = nullptr;
+	EditorSpinSlider *layer_opacity_slider = nullptr;
+	OptionButton *layer_blend_option = nullptr;
+	LineEdit *layer_name_edit = nullptr;
+	Label *layer_hint = nullptr;
+	Label *override_warning = nullptr;
+	Button *override_button = nullptr;
+	bool override_shown = false;
 	bool updating_ui = false;
 	String copy_note; // Shown with the next status, so it is not lost.
 
@@ -247,6 +285,32 @@ private:
 
 	// Paint layers.
 	int _find_layer(const Ref<Material> &p_material, MeshPainter::Channel p_channel) const;
+	int _find_image_layer(const Ref<Image> &p_image) const;
+	Ref<Image> _display_image(const PaintLayer &p_layer) const;
+	Ref<Image> _target_image(const PaintLayer &p_layer) const;
+	void _mark_painted(PaintLayer &p_layer, const Ref<Image> &p_image, const Rect2i &p_rect);
+	void _recomposite_all(PaintLayer &p_layer);
+	TypedArray<Dictionary> _sub_dictionaries(const PaintLayer &p_layer) const;
+	Array _stack_state(const PaintLayer &p_layer) const;
+	void _apply_stack_state(const Ref<BaseMaterial3D> &p_material, int p_channel, const Array &p_state, int p_active);
+	void _push_stack_undo(const PaintLayer &p_layer, const String &p_action, const Array &p_before, int p_before_active, UndoRedo::MergeMode p_merge = UndoRedo::MERGE_DISABLE);
+	int _active_stack(bool p_create);
+	String _layers_folder(const PaintLayer &p_layer) const;
+	String _sub_path(const PaintLayer &p_layer, int p_id) const;
+	void _write_layer_files(PaintLayer &p_layer);
+	void _load_layer_files(PaintLayer &p_layer);
+	void _update_layer_list();
+	void _update_override_warning();
+	void _layer_selected(int p_row);
+	void _layer_add();
+	void _layer_duplicate();
+	void _layer_delete();
+	void _layer_move(int p_direction);
+	void _layer_visible_toggled(bool p_visible);
+	void _layer_opacity_changed(double p_value);
+	void _layer_blend_selected(int p_mode);
+	void _layer_name_submitted(const String &p_name);
+	void _remove_override();
 	int _get_layer(int p_slot, MeshPainter::Channel p_channel, bool p_create);
 	Ref<BaseMaterial3D> _make_slot_material_local(int p_slot);
 	String _default_folder() const;

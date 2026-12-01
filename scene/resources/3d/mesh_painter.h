@@ -113,6 +113,18 @@ public:
 		CHANNEL_MAX,
 	};
 
+	// How a paint layer combines with what is below it.
+	enum LayerBlend {
+		LAYER_NORMAL,
+		LAYER_MULTIPLY,
+		LAYER_ADD,
+		LAYER_SCREEN,
+		LAYER_OVERLAY,
+		LAYER_DARKEN,
+		LAYER_LIGHTEN,
+		LAYER_BLEND_MAX,
+	};
+
 	struct UnwrapOptions {
 		float angle_limit = 66.0; // Degrees; lower makes more, flatter islands.
 		int padding = 4; // Texels between islands at the target resolution.
@@ -308,7 +320,12 @@ public:
 	static void set_channel_texture(const Ref<BaseMaterial3D> &p_material, Channel p_channel, const Ref<Texture2D> &p_texture);
 	static String get_channel_name(Channel p_channel);
 
+	// Lays p_layers (Dictionaries with "image", "visible", "opacity", "blend"; bottom first)
+	// over p_base, inside p_region only if it has an area. Writes into p_into when given.
+	static Ref<Image> composite_layers(const Ref<Image> &p_base, const TypedArray<Dictionary> &p_layers, const Rect2i &p_region = Rect2i(), const Ref<Image> &p_into = Ref<Image>());
+
 	MeshPainter();
 };
 
 VARIANT_ENUM_CAST(MeshPainter::Channel);
+VARIANT_ENUM_CAST(MeshPainter::LayerBlend);

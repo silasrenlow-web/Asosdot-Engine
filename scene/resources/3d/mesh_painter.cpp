@@ -1717,38 +1717,41 @@ void MeshPainter::_blend_texel(StrokeImage &p_stroke, const Ref<Image> &p_image,
 	const Color base(o[0] / 255.0f, o[1] / 255.0f, o[2] / 255.0f, o[3] / 255.0f);
 	const float m = mask * p_color.a;
 	Color result = base;
-	switch (p_mode) {
-		case MeshPaintBrush::BLEND_MIX: {
-			result.r = Math::lerp(base.r, p_color.r, m);
-			result.g = Math::lerp(base.g, p_color.g, m);
-			result.b = Math::lerp(base.b, p_color.b, m);
-			result.a = base.a + (1.0f - base.a) * m;
-		} break;
-		case MeshPaintBrush::BLEND_ADD: {
-			result.r = base.r + p_color.r * m;
-			result.g = base.g + p_color.g * m;
-			result.b = base.b + p_color.b * m;
-		} break;
-		case MeshPaintBrush::BLEND_MULTIPLY: {
-			result.r = Math::lerp(base.r, base.r * p_color.r, m);
-			result.g = Math::lerp(base.g, base.g * p_color.g, m);
-			result.b = Math::lerp(base.b, base.b * p_color.b, m);
-		} break;
-		case MeshPaintBrush::BLEND_LIGHTEN: {
-			result.r = Math::lerp(base.r, MAX(base.r, p_color.r), m);
-			result.g = Math::lerp(base.g, MAX(base.g, p_color.g), m);
-			result.b = Math::lerp(base.b, MAX(base.b, p_color.b), m);
-		} break;
-		case MeshPaintBrush::BLEND_DARKEN: {
-			result.r = Math::lerp(base.r, MIN(base.r, p_color.r), m);
-			result.g = Math::lerp(base.g, MIN(base.g, p_color.g), m);
-			result.b = Math::lerp(base.b, MIN(base.b, p_color.b), m);
-		} break;
-		case MeshPaintBrush::BLEND_ERASE: {
-			result.a = base.a * (1.0f - mask);
-		} break;
-		default:
-			break;
+	if (p_mode == MeshPaintBrush::BLEND_ERASE) {
+		result.a = base.a * (1.0f - mask);
+	} else {
+		// What the brush makes of the colour under it.
+		Color mixed = p_color;
+		switch (p_mode) {
+			case MeshPaintBrush::BLEND_ADD: {
+				mixed = Color(base.r + p_color.r, base.g + p_color.g, base.b + p_color.b);
+			} break;
+			case MeshPaintBrush::BLEND_MULTIPLY: {
+				mixed = Color(base.r * p_color.r, base.g * p_color.g, base.b * p_color.b);
+			} break;
+			case MeshPaintBrush::BLEND_LIGHTEN: {
+				mixed = Color(MAX(base.r, p_color.r), MAX(base.g, p_color.g), MAX(base.b, p_color.b));
+			} break;
+			case MeshPaintBrush::BLEND_DARKEN: {
+				mixed = Color(MIN(base.r, p_color.r), MIN(base.g, p_color.g), MIN(base.b, p_color.b));
+			} break;
+			default:
+				break;
+		}
+		// On transparent texels (a paint layer) there is nothing to add to or multiply with:
+		// the brush colour itself is laid down.
+		mixed.r = Math::lerp(p_color.r, mixed.r, base.a);
+		mixed.g = Math::lerp(p_color.g, mixed.g, base.a);
+		mixed.b = Math::lerp(p_color.b, mixed.b, base.a);
+		// "Over" with straight alpha: a fully opaque texel is the plain lerp it always was.
+		const float out_alpha = m + base.a * (1.0f - m);
+		if (out_alpha <= 0.0f) {
+			return;
+		}
+		result.r = (mixed.r * m + base.r * base.a * (1.0f - m)) / out_alpha;
+		result.g = (mixed.g * m + base.g * base.a * (1.0f - m)) / out_alpha;
+		result.b = (mixed.b * m + base.b * base.a * (1.0f - m)) / out_alpha;
+		result.a = out_alpha;
 	}
 	texel[0] = (uint8_t)CLAMP(Math::round(result.r * 255.0f), 0.0f, 255.0f);
 	texel[1] = (uint8_t)CLAMP(Math::round(result.g * 255.0f), 0.0f, 255.0f);
@@ -2032,6 +2035,95 @@ Color MeshPainter::sample_image(const Ref<Image> &p_image, int p_face, const Vec
 	return p_image->get_pixel(x, y);
 }
 
+// Layers.
+
+static float blend_channel(int p_mode, float p_base, float p_top) {
+	switch (p_mode) {
+		case MeshPainter::LAYER_MULTIPLY:
+			return p_base * p_top;
+		case MeshPainter::LAYER_ADD:
+			return MIN(p_base + p_top, 1.0f);
+		case MeshPainter::LAYER_SCREEN:
+			return 1.0f - (1.0f - p_base) * (1.0f - p_top);
+		case MeshPainter::LAYER_OVERLAY:
+			return p_base < 0.5f ? 2.0f * p_base * p_top : 1.0f - 2.0f * (1.0f - p_base) * (1.0f - p_top);
+		case MeshPainter::LAYER_DARKEN:
+			return MIN(p_base, p_top);
+		case MeshPainter::LAYER_LIGHTEN:
+			return MAX(p_base, p_top);
+		default:
+			return p_top;
+	}
+}
+
+Ref<Image> MeshPainter::composite_layers(const Ref<Image> &p_base, const TypedArray<Dictionary> &p_layers, const Rect2i &p_region, const Ref<Image> &p_into) {
+	ERR_FAIL_COND_V(p_base.is_null() || p_base->is_empty() || p_base->get_format() != Image::FORMAT_RGBA8, Ref<Image>());
+	const int w = p_base->get_width();
+	const int h = p_base->get_height();
+	Ref<Image> out = p_into;
+	if (out.is_null()) {
+		out = Image::create_empty(w, h, false, Image::FORMAT_RGBA8);
+	}
+	ERR_FAIL_COND_V_MSG(out->get_size() != p_base->get_size() || out->get_format() != Image::FORMAT_RGBA8, Ref<Image>(), "The destination must be an RGBA8 image of the base's size.");
+
+	struct Layer {
+		const uint8_t *data;
+		float opacity;
+		int mode;
+	};
+	LocalVector<Layer> visible;
+	LocalVector<Ref<Image>> keep_alive;
+	for (int i = 0; i < p_layers.size(); i++) {
+		const Dictionary d = p_layers[i];
+		const Ref<Image> image = d.get("image", Variant());
+		if (image.is_null() || image->get_size() != p_base->get_size() || image->get_format() != Image::FORMAT_RGBA8) {
+			continue;
+		}
+		const float opacity = CLAMP((float)d.get("opacity", 1.0f), 0.0f, 1.0f);
+		if (!(bool)d.get("visible", true) || opacity <= 0.0f) {
+			continue;
+		}
+		keep_alive.push_back(image);
+		visible.push_back({ image->ptr(), opacity, (int)d.get("blend", 0) });
+	}
+
+	const Rect2i region = p_region.has_area() ? p_region.intersection(Rect2i(0, 0, w, h)) : Rect2i(0, 0, w, h);
+	const uint8_t *base = p_base->ptr();
+	uint8_t *dst = out->ptrw();
+	for (int y = region.position.y; y < region.position.y + region.size.y; y++) {
+		for (int x = region.position.x; x < region.position.x + region.size.x; x++) {
+			const int i = (y * w + x) * 4;
+			float r = base[i] / 255.0f;
+			float g = base[i + 1] / 255.0f;
+			float b = base[i + 2] / 255.0f;
+			float a = base[i + 3] / 255.0f;
+			for (const Layer &layer : visible) {
+				const float la = layer.data[i + 3] / 255.0f * layer.opacity;
+				if (la <= 0.0f) {
+					continue;
+				}
+				const float sr = layer.data[i] / 255.0f;
+				const float sg = layer.data[i + 1] / 255.0f;
+				const float sb = layer.data[i + 2] / 255.0f;
+				// Straight-alpha compositing; where what is below is see-through, the top shows as it is.
+				const float out_a = la + a * (1.0f - la);
+				const float br = Math::lerp(sr, blend_channel(layer.mode, r, sr), a);
+				const float bg = Math::lerp(sg, blend_channel(layer.mode, g, sg), a);
+				const float bb = Math::lerp(sb, blend_channel(layer.mode, b, sb), a);
+				r = (br * la + r * a * (1.0f - la)) / out_a;
+				g = (bg * la + g * a * (1.0f - la)) / out_a;
+				b = (bb * la + b * a * (1.0f - la)) / out_a;
+				a = out_a;
+			}
+			dst[i] = (uint8_t)CLAMP(Math::round(r * 255.0f), 0.0f, 255.0f);
+			dst[i + 1] = (uint8_t)CLAMP(Math::round(g * 255.0f), 0.0f, 255.0f);
+			dst[i + 2] = (uint8_t)CLAMP(Math::round(b * 255.0f), 0.0f, 255.0f);
+			dst[i + 3] = (uint8_t)CLAMP(Math::round(a * 255.0f), 0.0f, 255.0f);
+		}
+	}
+	return out;
+}
+
 // Material channels.
 
 static BaseMaterial3D::TextureParam channel_param(MeshPainter::Channel p_channel) {
@@ -2283,6 +2375,7 @@ void MeshPainter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("sample_image", "image", "face", "barycentric"), &MeshPainter::sample_image);
 	ClassDB::bind_method(D_METHOD("get_uv_at", "face", "barycentric"), &MeshPainter::get_uv_at);
 
+	ClassDB::bind_static_method("MeshPainter", D_METHOD("composite_layers", "base", "layers", "region", "into"), &MeshPainter::composite_layers, DEFVAL(Rect2i()), DEFVAL(Ref<Image>()));
 	ClassDB::bind_static_method("MeshPainter", D_METHOD("get_channel_texture", "material", "channel"), &MeshPainter::get_channel_texture);
 	ClassDB::bind_static_method("MeshPainter", D_METHOD("make_channel_image", "material", "channel", "size"), &MeshPainter::make_channel_image);
 	ClassDB::bind_static_method("MeshPainter", D_METHOD("set_channel_texture", "material", "channel", "texture"), &MeshPainter::set_channel_texture);
@@ -2292,6 +2385,15 @@ void MeshPainter::_bind_methods() {
 	BIND_ENUM_CONSTANT(CHANNEL_METALLIC);
 	BIND_ENUM_CONSTANT(CHANNEL_EMISSION);
 	BIND_ENUM_CONSTANT(CHANNEL_MAX);
+
+	BIND_ENUM_CONSTANT(LAYER_NORMAL);
+	BIND_ENUM_CONSTANT(LAYER_MULTIPLY);
+	BIND_ENUM_CONSTANT(LAYER_ADD);
+	BIND_ENUM_CONSTANT(LAYER_SCREEN);
+	BIND_ENUM_CONSTANT(LAYER_OVERLAY);
+	BIND_ENUM_CONSTANT(LAYER_DARKEN);
+	BIND_ENUM_CONSTANT(LAYER_LIGHTEN);
+	BIND_ENUM_CONSTANT(LAYER_BLEND_MAX);
 }
 
 MeshPainter::MeshPainter() {

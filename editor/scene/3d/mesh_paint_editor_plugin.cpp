@@ -66,10 +66,12 @@
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/tab_container.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 
 static const char *PAINT_FILES_META = "_mesh_paint_files";
+static const char *PAINT_LAYERS_META = "_mesh_paint_layers";
 
 static bool point_in_triangle(const Vector2 &p_point, const Vector2 &p_a, const Vector2 &p_b, const Vector2 &p_c) {
 	const real_t d1 = (p_point - p_b).cross(p_a - p_b);
@@ -765,7 +767,11 @@ int MeshPaintEditorPlugin::_get_layer(int p_slot, MeshPainter::Channel p_channel
 	if (layer.path.is_empty()) {
 		layer.path = _make_layer_path(material, p_slot, p_channel);
 	}
-	layer.live = ImageTexture::create_from_image(layer.image);
+	if (layer.file_texture.is_valid()) {
+		// Painted before: the background and the paint layers come back from their files.
+		_load_layer_files(layer);
+	}
+	layer.live = ImageTexture::create_from_image(_display_image(layer));
 	layer.dirty = layer.file_texture.is_null();
 	MeshPainter::set_channel_texture(material, p_channel, layer.live);
 	layers.push_back(layer);
@@ -785,10 +791,19 @@ void MeshPaintEditorPlugin::_show_live(PaintLayer &p_layer) {
 
 void MeshPaintEditorPlugin::_flush_textures() {
 	for (PaintLayer &layer : layers) {
-		if (layer.upload) {
-			layer.upload = false;
-			layer.live->update(layer.image);
+		if (!layer.upload) {
+			continue;
 		}
+		layer.upload = false;
+		if (!layer.subs.is_empty()) {
+			if (layer.composite.is_null()) {
+				layer.composite = MeshPainter::composite_layers(layer.image, _sub_dictionaries(layer));
+			} else {
+				MeshPainter::composite_layers(layer.image, _sub_dictionaries(layer), layer.dirty_rect, layer.composite);
+			}
+		}
+		layer.dirty_rect = Rect2i();
+		layer.live->update(_display_image(layer));
 	}
 	textures_dirty = false;
 }
@@ -812,11 +827,15 @@ Error MeshPaintEditorPlugin::_save_layers() {
 					continue;
 				}
 			}
-			const Error err = layer.image->save_png(layer.path);
+			if (!layer.subs.is_empty() && layer.composite.is_null()) {
+				layer.composite = MeshPainter::composite_layers(layer.image, _sub_dictionaries(layer));
+			}
+			const Error err = _display_image(layer)->save_png(layer.path);
 			if (err != OK) {
 				_set_status(vformat(TTR("Could not save %s."), layer.path));
 				continue;
 			}
+			_write_layer_files(layer);
 			if (!efs->get_filesystem_path(dir)) {
 				// Made outside the editor while it ran: it shows up after the next scan.
 				efs->scan_changes();
@@ -852,13 +871,10 @@ Error MeshPaintEditorPlugin::_save_layers() {
 void MeshPaintEditorPlugin::_set_image_region(const Ref<Image> &p_image, const Ref<Image> &p_region, const Vector2i &p_position) {
 	ERR_FAIL_COND(p_image.is_null() || p_region.is_null());
 	p_image->blit_rect(p_region, Rect2i(Point2i(), p_region->get_size()), p_position);
-	for (PaintLayer &layer : layers) {
-		if (layer.image == p_image) {
-			_show_live(layer);
-			layer.dirty = true;
-			layer.upload = true;
-			textures_dirty = true;
-		}
+	const int index = _find_image_layer(p_image);
+	if (index >= 0) {
+		_show_live(layers[index]);
+		_mark_painted(layers[index], p_image, Rect2i(p_position, p_region->get_size()));
 	}
 	uv_editor->queue_redraw();
 }
@@ -886,6 +902,486 @@ void MeshPaintEditorPlugin::_record_stroke(const String &p_action) {
 		ur->commit_action(false);
 	}
 	painter->end_stroke();
+}
+
+// Paint layer stacks.
+
+int MeshPaintEditorPlugin::_find_image_layer(const Ref<Image> &p_image) const {
+	for (uint32_t i = 0; i < layers.size(); i++) {
+		if (layers[i].image == p_image) {
+			return i;
+		}
+		for (const PaintSub &sub : layers[i].subs) {
+			if (sub.image == p_image) {
+				return i;
+			}
+		}
+	}
+	return -1;
+}
+
+Ref<Image> MeshPaintEditorPlugin::_display_image(const PaintLayer &p_layer) const {
+	return p_layer.subs.is_empty() || p_layer.composite.is_null() ? p_layer.image : p_layer.composite;
+}
+
+Ref<Image> MeshPaintEditorPlugin::_target_image(const PaintLayer &p_layer) const {
+	if (p_layer.active >= 0 && p_layer.active < (int)p_layer.subs.size()) {
+		return p_layer.subs[p_layer.active].image;
+	}
+	return p_layer.image;
+}
+
+void MeshPaintEditorPlugin::_mark_painted(PaintLayer &p_layer, const Ref<Image> &p_image, const Rect2i &p_rect) {
+	if (p_image == p_layer.image) {
+		p_layer.base_dirty = true;
+	}
+	for (PaintSub &sub : p_layer.subs) {
+		if (sub.image == p_image) {
+			sub.dirty = true;
+		}
+	}
+	p_layer.dirty = true;
+	p_layer.upload = true;
+	textures_dirty = true;
+	const Rect2i rect = p_rect.has_area() ? p_rect : Rect2i(Point2i(), p_image->get_size());
+	p_layer.dirty_rect = p_layer.dirty_rect.has_area() ? p_layer.dirty_rect.merge(rect) : rect;
+}
+
+TypedArray<Dictionary> MeshPaintEditorPlugin::_sub_dictionaries(const PaintLayer &p_layer) const {
+	TypedArray<Dictionary> result;
+	for (const PaintSub &sub : p_layer.subs) {
+		Dictionary d;
+		d["image"] = sub.image;
+		d["visible"] = sub.visible;
+		d["opacity"] = sub.opacity;
+		d["blend"] = sub.blend;
+		result.push_back(d);
+	}
+	return result;
+}
+
+void MeshPaintEditorPlugin::_recomposite_all(PaintLayer &p_layer) {
+	if (p_layer.subs.is_empty()) {
+		p_layer.composite.unref();
+	} else {
+		p_layer.composite = MeshPainter::composite_layers(p_layer.image, _sub_dictionaries(p_layer));
+	}
+	p_layer.dirty = true;
+	p_layer.upload = true;
+	p_layer.dirty_rect = Rect2i(Point2i(), p_layer.image->get_size());
+	textures_dirty = true;
+}
+
+Array MeshPaintEditorPlugin::_stack_state(const PaintLayer &p_layer) const {
+	Array state;
+	for (const PaintSub &sub : p_layer.subs) {
+		Dictionary d;
+		d["image"] = sub.image;
+		d["name"] = sub.name;
+		d["visible"] = sub.visible;
+		d["opacity"] = sub.opacity;
+		d["blend"] = sub.blend;
+		d["path"] = sub.path;
+		state.push_back(d);
+	}
+	return state;
+}
+
+void MeshPaintEditorPlugin::_apply_stack_state(const Ref<BaseMaterial3D> &p_material, int p_channel, const Array &p_state, int p_active) {
+	const int index = _find_layer(p_material, (MeshPainter::Channel)p_channel);
+	ERR_FAIL_COND(index < 0);
+	PaintLayer &layer = layers[index];
+	layer.subs.clear();
+	for (int i = 0; i < p_state.size(); i++) {
+		const Dictionary d = p_state[i];
+		PaintSub sub;
+		sub.image = d["image"];
+		sub.name = d["name"];
+		sub.visible = d["visible"];
+		sub.opacity = d["opacity"];
+		sub.blend = d["blend"];
+		sub.path = d["path"];
+		sub.dirty = true; // Its file may have been removed in between.
+		layer.subs.push_back(sub);
+	}
+	layer.active = CLAMP(p_active, -1, (int)layer.subs.size() - 1);
+	_show_live(layer);
+	_recomposite_all(layer);
+	_update_layer_list();
+	uv_editor->queue_redraw();
+}
+
+void MeshPaintEditorPlugin::_push_stack_undo(const PaintLayer &p_layer, const String &p_action, const Array &p_before, int p_before_active, UndoRedo::MergeMode p_merge) {
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	ur->create_action(p_action, p_merge, node);
+	ur->add_do_method(this, "_apply_stack_state", p_layer.material, (int)p_layer.channel, _stack_state(p_layer), p_layer.active);
+	ur->add_undo_method(this, "_apply_stack_state", p_layer.material, (int)p_layer.channel, p_before, p_before_active);
+	ur->commit_action(false);
+}
+
+int MeshPaintEditorPlugin::_active_stack(bool p_create) {
+	return _get_layer(active_slot, channel, p_create);
+}
+
+String MeshPaintEditorPlugin::_layers_folder(const PaintLayer &p_layer) const {
+	return p_layer.path.get_base_dir().path_join("layers");
+}
+
+String MeshPaintEditorPlugin::_sub_path(const PaintLayer &p_layer, int p_id) const {
+	return _layers_folder(p_layer).path_join(p_layer.path.get_file().get_basename() + "_layer" + itos(p_id) + ".png");
+}
+
+void MeshPaintEditorPlugin::_write_layer_files(PaintLayer &p_layer) {
+	EditorFileSystem *efs = EditorFileSystem::get_singleton();
+	const String dir = _layers_folder(p_layer);
+	const String channel_name = MeshPainter::get_channel_name(p_layer.channel);
+	Dictionary stacks = p_layer.material->get_meta(PAINT_LAYERS_META, Dictionary());
+	const Dictionary previous = stacks.get(channel_name, Dictionary());
+	HashSet<String> keep;
+
+	if (!p_layer.subs.is_empty()) {
+		if (!DirAccess::exists(dir)) {
+			efs->make_dir_recursive(dir);
+		}
+		// Layer files are the tool's own data, not game assets: the folder is hidden from the
+		// importer (and from exports), so they are never turned into textures.
+		const String ignore = dir.path_join(".gdignore");
+		if (!FileAccess::exists(ignore)) {
+			Ref<FileAccess> f = FileAccess::open(ignore, FileAccess::WRITE);
+		}
+		if (p_layer.base_path.is_empty()) {
+			p_layer.base_path = dir.path_join(p_layer.path.get_file().get_basename() + "_background.png");
+		}
+		if (p_layer.base_dirty || !FileAccess::exists(p_layer.base_path)) {
+			p_layer.image->save_png(p_layer.base_path);
+			p_layer.base_dirty = false;
+		}
+		keep.insert(p_layer.base_path);
+		Array entries;
+		for (PaintSub &sub : p_layer.subs) {
+			if (sub.dirty || !FileAccess::exists(sub.path)) {
+				sub.image->save_png(sub.path);
+				sub.dirty = false;
+			}
+			keep.insert(sub.path);
+			Dictionary d;
+			d["name"] = sub.name;
+			d["path"] = sub.path;
+			d["visible"] = sub.visible;
+			d["opacity"] = sub.opacity;
+			d["blend"] = sub.blend;
+			entries.push_back(d);
+		}
+		Dictionary stack;
+		stack["base"] = p_layer.base_path;
+		stack["layers"] = entries;
+		stack["next_id"] = p_layer.next_id;
+		stacks[channel_name] = stack;
+	} else {
+		stacks.erase(channel_name);
+		p_layer.base_path = String();
+	}
+
+	// Files of layers that were deleted.
+	Vector<String> old_paths;
+	old_paths.push_back(previous.get("base", String()));
+	const Array old_layers = previous.get("layers", Array());
+	for (int i = 0; i < old_layers.size(); i++) {
+		old_paths.push_back(Dictionary(old_layers[i]).get("path", String()));
+	}
+	for (const String &path : old_paths) {
+		if (!path.is_empty() && !keep.has(path) && FileAccess::exists(path)) {
+			DirAccess::remove_absolute(ProjectSettings::get_singleton()->globalize_path(path));
+		}
+	}
+
+	if (stacks.is_empty()) {
+		p_layer.material->remove_meta(PAINT_LAYERS_META);
+	} else {
+		p_layer.material->set_meta(PAINT_LAYERS_META, stacks);
+	}
+}
+
+void MeshPaintEditorPlugin::_load_layer_files(PaintLayer &p_layer) {
+	const Dictionary stacks = p_layer.material->get_meta(PAINT_LAYERS_META, Dictionary());
+	const Dictionary stack = stacks.get(MeshPainter::get_channel_name(p_layer.channel), Dictionary());
+	if (stack.is_empty()) {
+		return;
+	}
+	auto load = [](const String &p_path) {
+		Ref<Image> image = p_path.is_empty() ? Ref<Image>() : Image::load_from_file(p_path);
+		if (image.is_valid() && !image->is_empty()) {
+			if (image->is_compressed()) {
+				image->decompress();
+			}
+			image->convert(Image::FORMAT_RGBA8);
+		} else {
+			image.unref();
+		}
+		return image;
+	};
+	const String base_path = stack.get("base", String());
+	const Ref<Image> background = load(base_path);
+	if (background.is_null()) {
+		return; // Files are gone: the flattened texture is the background.
+	}
+	p_layer.image = background;
+	p_layer.base_path = base_path;
+	const Array entries = stack.get("layers", Array());
+	for (int i = 0; i < entries.size(); i++) {
+		const Dictionary d = entries[i];
+		const Ref<Image> image = load(d.get("path", String()));
+		if (image.is_null() || image->get_size() != background->get_size()) {
+			continue;
+		}
+		PaintSub sub;
+		sub.image = image;
+		sub.name = d.get("name", vformat(TTR("Layer %d"), i + 1));
+		sub.path = d.get("path", String());
+		sub.visible = d.get("visible", true);
+		sub.opacity = d.get("opacity", 1.0f);
+		sub.blend = d.get("blend", 0);
+		sub.dirty = false;
+		p_layer.subs.push_back(sub);
+	}
+	p_layer.next_id = MAX((int)stack.get("next_id", 1), (int)p_layer.subs.size() + 1);
+	if (!p_layer.subs.is_empty()) {
+		p_layer.composite = MeshPainter::composite_layers(p_layer.image, _sub_dictionaries(p_layer));
+	}
+}
+
+void MeshPaintEditorPlugin::_layer_selected(int p_row) {
+	if (updating_ui) {
+		return;
+	}
+	const int index = _active_stack(false);
+	if (index < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const int n = layer.subs.size();
+	layer.active = p_row < n ? n - 1 - p_row : -1;
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_add() {
+	if (!painter->is_loaded()) {
+		return;
+	}
+	const int index = _active_stack(true);
+	if (index < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	_show_live(layer);
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+
+	PaintSub sub;
+	sub.name = vformat(TTR("Layer %d"), layer.next_id);
+	sub.path = _sub_path(layer, layer.next_id);
+	layer.next_id++;
+	sub.image = Image::create_empty(layer.image->get_width(), layer.image->get_height(), false, Image::FORMAT_RGBA8);
+	sub.image->fill(Color(0, 0, 0, 0));
+	const int at = layer.active + 1; // Above the layer in use.
+	layer.subs.insert(at, sub);
+	layer.active = at;
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Add Layer"), before, before_active);
+	_update_layer_list();
+	_set_status(TTR("New layer. Painting now goes on it, over the layers below, which stay as they are."));
+}
+
+void MeshPaintEditorPlugin::_layer_duplicate() {
+	const int index = _active_stack(true);
+	if (index < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	_show_live(layer);
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	PaintSub sub;
+	if (layer.active >= 0) {
+		sub = layer.subs[layer.active];
+		sub.name += TTR(" copy");
+	} else {
+		sub.name = TTR("Background copy"); // The background as a layer, to work on without changing it.
+	}
+	sub.path = _sub_path(layer, layer.next_id);
+	layer.next_id++;
+	sub.image = (layer.active >= 0 ? layer.subs[layer.active].image : layer.image)->duplicate();
+	sub.dirty = true;
+	const int at = layer.active + 1;
+	layer.subs.insert(at, sub);
+	layer.active = at;
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Duplicate Layer"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_delete() {
+	const int index = _active_stack(false);
+	if (index < 0 || layers[index].active < 0) {
+		_set_status(TTR("The Background can't be deleted. Pick a paint layer."));
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	layer.subs.remove_at(layer.active);
+	layer.active = MIN(layer.active, (int)layer.subs.size() - 1);
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Delete Layer"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_move(int p_direction) {
+	const int index = _active_stack(false);
+	if (index < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const int to = layer.active + p_direction;
+	if (layer.active < 0 || to < 0 || to >= (int)layer.subs.size()) {
+		return;
+	}
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	SWAP(layer.subs[layer.active], layer.subs[to]);
+	layer.active = to;
+	_recomposite_all(layer);
+	_push_stack_undo(layer, p_direction > 0 ? TTR("Mesh Paint: Move Layer Up") : TTR("Mesh Paint: Move Layer Down"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_visible_toggled(bool p_visible) {
+	const int index = _active_stack(false);
+	if (updating_ui || index < 0 || layers[index].active < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	layer.subs[layer.active].visible = p_visible;
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Layer Visibility"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_opacity_changed(double p_value) {
+	const int index = _active_stack(false);
+	if (updating_ui || index < 0 || layers[index].active < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	layer.subs[layer.active].opacity = p_value / 100.0;
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Layer Opacity"), before, before_active, UndoRedo::MERGE_ENDS);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_blend_selected(int p_mode) {
+	const int index = _active_stack(false);
+	if (updating_ui || index < 0 || layers[index].active < 0) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	layer.subs[layer.active].blend = layer_blend_option->get_item_id(p_mode);
+	_recomposite_all(layer);
+	_push_stack_undo(layer, TTR("Mesh Paint: Layer Blend Mode"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_layer_name_submitted(const String &p_name) {
+	const int index = _active_stack(false);
+	if (updating_ui || index < 0 || layers[index].active < 0 || p_name.strip_edges().is_empty()) {
+		return;
+	}
+	PaintLayer &layer = layers[index];
+	const Array before = _stack_state(layer);
+	const int before_active = layer.active;
+	layer.subs[layer.active].name = p_name.strip_edges();
+	_push_stack_undo(layer, TTR("Mesh Paint: Rename Layer"), before, before_active);
+	_update_layer_list();
+}
+
+void MeshPaintEditorPlugin::_update_layer_list() {
+	if (!layer_list) {
+		return;
+	}
+	const bool was_updating = updating_ui;
+	updating_ui = true;
+	layer_list->clear();
+	PaintLayer *stack = nullptr;
+	if (painter.is_valid() && painter->is_loaded() && active_slot < painter->get_slot_count()) {
+		const Ref<BaseMaterial3D> material = painter->get_slot_material(active_slot);
+		if (material.is_valid()) {
+			int index = _find_layer(material, channel);
+			if (index < 0) {
+				// Layers saved with the scene come back as soon as their material is looked at.
+				const Dictionary saved = material->get_meta(PAINT_LAYERS_META, Dictionary());
+				if (saved.has(MeshPainter::get_channel_name(channel)) && painter->has_uvs()) {
+					index = _get_layer(active_slot, channel, true);
+				}
+			}
+			stack = index >= 0 ? &layers[index] : nullptr;
+		}
+	}
+	const Ref<Texture2D> shown = layer_list->get_editor_theme_icon(SNAME("GuiVisibilityVisible"));
+	const Ref<Texture2D> hidden = layer_list->get_editor_theme_icon(SNAME("GuiVisibilityHidden"));
+	const char *blend_names[] = { "Normal", "Multiply", "Add", "Screen", "Overlay", "Darken", "Lighten" };
+	const int n = stack ? stack->subs.size() : 0;
+	for (int i = n - 1; i >= 0; i--) {
+		const PaintSub &sub = stack->subs[i];
+		const String mode = sub.blend != 0 ? vformat("  [%s]", TTRGET(blend_names[CLAMP(sub.blend, 0, 6)])) : String();
+		layer_list->add_item(vformat("%s  %d%%%s", sub.name, int(Math::round(sub.opacity * 100.0)), mode), sub.visible ? shown : hidden);
+	}
+	layer_list->add_item(TTR("Background"), shown);
+	const int active = stack ? stack->active : -1;
+	layer_list->select(active >= 0 ? n - 1 - active : n);
+
+	const bool on_layer = stack && active >= 0 && active < n;
+	layer_visible_check->set_disabled(!on_layer);
+	layer_opacity_slider->set_read_only(!on_layer);
+	layer_blend_option->set_disabled(!on_layer);
+	layer_name_edit->set_editable(on_layer);
+	layer_delete_button->set_disabled(!on_layer);
+	layer_up_button->set_disabled(!on_layer || active >= n - 1);
+	layer_down_button->set_disabled(!on_layer || active <= 0);
+	layer_visible_check->set_pressed_no_signal(on_layer ? stack->subs[active].visible : true);
+	layer_opacity_slider->set_value_no_signal(on_layer ? stack->subs[active].opacity * 100.0 : 100.0);
+	layer_blend_option->select(on_layer ? layer_blend_option->get_item_index(stack->subs[active].blend) : 0);
+	layer_name_edit->set_text(on_layer ? stack->subs[active].name : String(TTR("Background")));
+	layer_hint->set_visible(n == 0);
+	layer_hint->set_text(TTR("Painting goes into the material's own texture (Background). Add a layer to paint on top and leave that texture untouched."));
+	updating_ui = was_updating;
+}
+
+void MeshPaintEditorPlugin::_update_override_warning() {
+	const bool show = node && node->get_material_override().is_valid();
+	if (show == override_shown) {
+		return;
+	}
+	override_shown = show;
+	override_warning->set_visible(show);
+	override_button->set_visible(show);
+}
+
+void MeshPaintEditorPlugin::_remove_override() {
+	if (!node || node->get_material_override().is_null()) {
+		return;
+	}
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	ur->create_action(TTR("Mesh Paint: Remove Material Override"), UndoRedo::MERGE_DISABLE, node);
+	ur->add_do_property(node, "material_override", Ref<Material>());
+	ur->add_undo_property(node, "material_override", node->get_material_override());
+	ur->commit_action();
+	_set_status(TTR("Material Override removed: the mesh's own materials show now, so painting is visible. To keep the old override's look, put it in a part's Material slot on the right."));
 }
 
 // Tools.
@@ -945,11 +1441,10 @@ void MeshPaintEditorPlugin::_paint_at(Camera3D *p_camera, const Vector2 &p_point
 		}
 		PaintLayer &layer = layers[index];
 		_show_live(layer);
-		const Rect2i painted = painter->paint_dab(layer.image, brush, hit.position, hit.radius, hit.eye, hit.up, slot);
+		const Ref<Image> target = _target_image(layer);
+		const Rect2i painted = painter->paint_dab(target, brush, hit.position, hit.radius, hit.eye, hit.up, slot);
 		if (painted.size.x > 0) {
-			layer.dirty = true;
-			layer.upload = true;
-			textures_dirty = true;
+			_mark_painted(layer, target, painted);
 		}
 	}
 }
@@ -980,10 +1475,11 @@ void MeshPaintEditorPlugin::_fill_at(int p_face) {
 		}
 		PaintLayer &layer = layers[index];
 		_show_live(layer);
-		(void)painter->fill_faces(layer.image, E.value, brush);
-		layer.dirty = true;
-		layer.upload = true;
-		textures_dirty = true;
+		const Ref<Image> target = _target_image(layer);
+		const Rect2i filled = painter->fill_faces(target, E.value, brush);
+		if (filled.size.x > 0) {
+			_mark_painted(layer, target, filled);
+		}
 	}
 	_record_stroke(TTR("Mesh Paint: Fill"));
 	uv_editor->queue_redraw();
@@ -994,7 +1490,7 @@ void MeshPaintEditorPlugin::_pick_color_at(const Hit &p_hit) {
 	const int index = _get_layer(slot, channel, false);
 	Color color;
 	if (index >= 0) {
-		color = painter->sample_image(layers[index].image, p_hit.face, painter->get_barycentric(p_hit.face, p_hit.position));
+		color = painter->sample_image(_display_image(layers[index]), p_hit.face, painter->get_barycentric(p_hit.face, p_hit.position));
 	} else {
 		const Ref<BaseMaterial3D> material = painter->get_slot_material(slot);
 		if (material.is_null()) {
@@ -1155,16 +1651,13 @@ Ref<Image> MeshPaintEditorPlugin::get_uv_paint_image(bool p_create) {
 		return Ref<Image>();
 	}
 	_show_live(layers[index]);
-	return layers[index].image;
+	return _target_image(layers[index]);
 }
 
 void MeshPaintEditorPlugin::uv_stroke_painted(const Ref<Image> &p_image) {
-	for (PaintLayer &layer : layers) {
-		if (layer.image == p_image) {
-			layer.dirty = true;
-			layer.upload = true;
-			textures_dirty = true;
-		}
+	const int index = _find_image_layer(p_image);
+	if (index >= 0) {
+		_mark_painted(layers[index], p_image, painter->get_stroke_rect(p_image));
 	}
 }
 
@@ -1264,6 +1757,7 @@ void MeshPaintEditorPlugin::_update_slot_list() {
 	slot_name_edit->set_text(painter.is_valid() && painter->is_loaded() && active_slot < painter->get_slot_count() ? painter->get_slot_name(active_slot) : String());
 	material_inspector->edit(material.ptr());
 	updating_ui = false;
+	_update_layer_list();
 }
 
 void MeshPaintEditorPlugin::_update_ui() {
@@ -1315,6 +1809,7 @@ void MeshPaintEditorPlugin::_select_mode_selected(int p_mode) {
 
 void MeshPaintEditorPlugin::_channel_selected(int p_channel) {
 	channel = (MeshPainter::Channel)p_channel;
+	_update_layer_list();
 	_update_brush_color();
 	_update_ui();
 	uv_editor->queue_redraw();
@@ -1634,6 +2129,7 @@ void MeshPaintEditorPlugin::_notification(int p_what) {
 				return;
 			}
 			_sync_painter();
+			_update_override_warning();
 			if (textures_dirty) {
 				_flush_textures();
 				uv_editor->queue_redraw();
@@ -1825,6 +2321,20 @@ void MeshPaintEditorPlugin::_build_dock() {
 	VBoxContainer *left = memnew(VBoxContainer);
 	left->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	left_scroll->add_child(left);
+
+	override_warning = memnew(Label);
+	override_warning->set_text(TTR("This mesh has a Material Override. It covers every material of the mesh, so paint on the mesh's own materials is hidden under it."));
+	override_warning->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	override_warning->set_custom_minimum_size(Size2(220, 0) * EDSCALE);
+	override_warning->add_theme_color_override(SceneStringName(font_color), Color(1, 0.75, 0.3));
+	override_warning->hide();
+	left->add_child(override_warning);
+	override_button = memnew(Button);
+	override_button->set_text(TTR("Remove Material Override"));
+	override_button->set_tooltip_text(TTR("Clears the Material Override of this node (Ctrl+Z brings it back), so the mesh's own materials, and your paint on them, show."));
+	override_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_remove_override));
+	override_button->hide();
+	left->add_child(override_button);
 
 	HBoxContainer *tools = memnew(HBoxContainer);
 	left->add_child(tools);
@@ -2033,7 +2543,7 @@ void MeshPaintEditorPlugin::_build_dock() {
 	split2->add_child(right);
 	right->add_child(make_header(TTR("Materials (one per part)")));
 	slot_list = memnew(ItemList);
-	slot_list->set_custom_minimum_size(Size2(0, 90) * EDSCALE);
+	slot_list->set_custom_minimum_size(Size2(0, 56) * EDSCALE);
 	slot_list->connect(SceneStringName(item_selected), callable_mp(this, &MeshPaintEditorPlugin::_slot_selected));
 	right->add_child(slot_list);
 	HBoxContainer *slot_buttons = memnew(HBoxContainer);
@@ -2059,21 +2569,99 @@ void MeshPaintEditorPlugin::_build_dock() {
 	remove->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_remove_slot));
 	slot_buttons->add_child(remove);
 
+	TabContainer *right_tabs = memnew(TabContainer);
+	right_tabs->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	right->add_child(right_tabs);
+
+	// Scrolls, so the tab never makes the whole dock (and the 3D view above it) taller.
+	ScrollContainer *layers_scroll = memnew(ScrollContainer);
+	layers_scroll->set_name(TTR("Layers"));
+	layers_scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	right_tabs->add_child(layers_scroll);
+	VBoxContainer *layers_box = memnew(VBoxContainer);
+	layers_box->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	layers_scroll->add_child(layers_box);
+	layer_list = memnew(ItemList);
+	layer_list->set_custom_minimum_size(Size2(0, 80) * EDSCALE);
+	layer_list->set_tooltip_text(TTR("Paint layers of the selected material and channel, top layer first. The one selected is the one painted on. The Background is the material's own texture."));
+	layer_list->connect(SceneStringName(item_selected), callable_mp(this, &MeshPaintEditorPlugin::_layer_selected));
+	layers_box->add_child(layer_list);
+	HBoxContainer *layer_buttons = memnew(HBoxContainer);
+	layers_box->add_child(layer_buttons);
+	layer_add_button = memnew(Button);
+	layer_add_button->set_text(TTR("Add"));
+	layer_add_button->set_tooltip_text(TTR("New empty layer above the selected one. Paint on it instead of on the texture below."));
+	layer_add_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_layer_add));
+	layer_buttons->add_child(layer_add_button);
+	layer_duplicate_button = memnew(Button);
+	layer_duplicate_button->set_text(TTR("Copy"));
+	layer_duplicate_button->set_tooltip_text(TTR("Duplicate the selected layer (the Background becomes a new layer)."));
+	layer_duplicate_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_layer_duplicate));
+	layer_buttons->add_child(layer_duplicate_button);
+	layer_delete_button = memnew(Button);
+	layer_delete_button->set_text(TTR("Delete"));
+	layer_delete_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_layer_delete));
+	layer_buttons->add_child(layer_delete_button);
+	layer_up_button = memnew(Button);
+	layer_up_button->set_text(U"\u25B2");
+	layer_up_button->set_tooltip_text(TTR("Move the layer up."));
+	layer_up_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_layer_move).bind(1));
+	layer_buttons->add_child(layer_up_button);
+	layer_down_button = memnew(Button);
+	layer_down_button->set_text(U"\u25BC");
+	layer_down_button->set_tooltip_text(TTR("Move the layer down."));
+	layer_down_button->connect(SceneStringName(pressed), callable_mp(this, &MeshPaintEditorPlugin::_layer_move).bind(-1));
+	layer_buttons->add_child(layer_down_button);
+	HBoxContainer *layer_name_row = memnew(HBoxContainer);
+	layers_box->add_child(layer_name_row);
+	layer_name_edit = memnew(LineEdit);
+	layer_name_edit->set_placeholder(TTR("Layer name"));
+	layer_name_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	layer_name_edit->connect(SceneStringName(text_submitted), callable_mp(this, &MeshPaintEditorPlugin::_layer_name_submitted));
+	layer_name_row->add_child(layer_name_edit);
+	layer_visible_check = memnew(CheckBox);
+	layer_visible_check->set_text(TTR("Visible"));
+	layer_visible_check->set_pressed_no_signal(true);
+	layer_visible_check->connect(SceneStringName(toggled), callable_mp(this, &MeshPaintEditorPlugin::_layer_visible_toggled));
+	layer_name_row->add_child(layer_visible_check);
+	HBoxContainer *layer_look_row = memnew(HBoxContainer);
+	layers_box->add_child(layer_look_row);
+	layer_opacity_slider = make_slider(TTR("Opacity"), 0, 100, 1, 100, TTR("How strongly the layer shows over what is below it."));
+	layer_opacity_slider->set_suffix("%");
+	layer_opacity_slider->connect(SceneStringName(value_changed), callable_mp(this, &MeshPaintEditorPlugin::_layer_opacity_changed));
+	layer_look_row->add_child(layer_opacity_slider);
+	layer_blend_option = memnew(OptionButton);
+	layer_blend_option->set_tooltip_text(TTR("How the layer combines with what is below it. Multiply darkens (shadows, dirt), Screen and Add lighten, Overlay adds contrast."));
+	const char *layer_blends[] = { TTRC("Normal"), TTRC("Multiply"), TTRC("Add"), TTRC("Screen"), TTRC("Overlay"), TTRC("Darken"), TTRC("Lighten") };
+	for (int i = 0; i < MeshPainter::LAYER_BLEND_MAX; i++) {
+		layer_blend_option->add_item(TTRGET(layer_blends[i]), i);
+	}
+	layer_blend_option->connect(SceneStringName(item_selected), callable_mp(this, &MeshPaintEditorPlugin::_layer_blend_selected));
+	layer_look_row->add_child(layer_blend_option);
+	layer_hint = memnew(Label);
+	layer_hint->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	layer_hint->set_custom_minimum_size(Size2(220, 0) * EDSCALE);
+	layer_hint->set_modulate(Color(1, 1, 1, 0.6));
+	layers_box->add_child(layer_hint);
+
+	VBoxContainer *material_box = memnew(VBoxContainer);
+	material_box->set_name(TTR("Material"));
+	right_tabs->add_child(material_box);
 	slot_name_edit = memnew(LineEdit);
 	slot_name_edit->set_placeholder(TTR("Slot name"));
 	slot_name_edit->connect(SceneStringName(text_submitted), callable_mp(this, &MeshPaintEditorPlugin::_slot_name_submitted));
-	right->add_child(slot_name_edit);
+	material_box->add_child(slot_name_edit);
 	material_picker = memnew(EditorResourcePicker);
 	material_picker->set_base_type("Material");
 	material_picker->set_tooltip_text(TTR("This slot's material: drop your own material file here, or make a new StandardMaterial3D."));
 	material_picker->connect("resource_changed", callable_mp(this, &MeshPaintEditorPlugin::_slot_material_changed));
-	right->add_child(material_picker);
+	material_box->add_child(material_picker);
 	material_inspector = memnew(EditorInspector);
 	material_inspector->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	material_inspector->set_use_doc_hints(true);
 	material_inspector->set_theme_type_variation(SNAME("EditorInspectorForeground"));
 	material_inspector->connect(SNAME("property_edited"), callable_mp(this, &MeshPaintEditorPlugin::_material_property_edited));
-	right->add_child(material_inspector);
+	material_box->add_child(material_inspector);
 
 	EditorDockManager::get_singleton()->add_dock(dock);
 	dock->close();
@@ -2084,6 +2672,7 @@ void MeshPaintEditorPlugin::_build_dock() {
 void MeshPaintEditorPlugin::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_set_image_region", "image", "region", "position"), &MeshPaintEditorPlugin::_set_image_region);
 	ClassDB::bind_method(D_METHOD("_refresh"), &MeshPaintEditorPlugin::_refresh);
+	ClassDB::bind_method(D_METHOD("_apply_stack_state", "material", "channel", "state", "active"), &MeshPaintEditorPlugin::_apply_stack_state);
 }
 
 MeshPaintEditorPlugin::MeshPaintEditorPlugin() {

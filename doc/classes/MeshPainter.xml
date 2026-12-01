@@ -50,6 +50,17 @@
 				Builds an [ArrayMesh] with one surface per slot that has faces, keeping normals, colours, UV2, custom channels, skin weights and blend shapes. Tangents are made again when the UVs changed. If [param generate_lods] is [code]true[/code] and the loaded mesh had LODs, LODs are generated again. Faces are put in slot order, so loading the result back keeps face indices.
 			</description>
 		</method>
+		<method name="composite_layers" qualifiers="static">
+			<return type="Image" />
+			<param index="0" name="base" type="Image" />
+			<param index="1" name="layers" type="Dictionary[]" />
+			<param index="2" name="region" type="Rect2i" default="Rect2i(0, 0, 0, 0)" />
+			<param index="3" name="into" type="Image" default="null" />
+			<description>
+				Lays paint [param layers] over [param base] and returns the flattened RGBA8 image; this is what the Mesh Paint tool's layer system gives a material, so a model with many layers still uses one texture. Each layer is a [Dictionary] with an [code]image[/code] (RGBA8, the size of [param base], transparent where unpainted), [code]visible[/code] (default [code]true[/code]), [code]opacity[/code] (0 to 1, default 1) and [code]blend[/code] (a [enum LayerBlend], default [constant LAYER_NORMAL]). Layers are given bottom first.
+				If [param region] has an area, only that part is computed; with [param into], the result is written into that image (which must match [param base]'s size and format) and the rest of it is left as it is. Use this to update a texture while painting.
+			</description>
+		</method>
 		<method name="end_stroke">
 			<return type="void" />
 			<description>
@@ -489,6 +500,30 @@
 		</constant>
 		<constant name="CHANNEL_MAX" value="4" enum="Channel">
 			Represents the size of the [enum Channel] enum.
+		</constant>
+		<constant name="LAYER_NORMAL" value="0" enum="LayerBlend">
+			The layer covers what is below it, as much as its alpha and opacity say.
+		</constant>
+		<constant name="LAYER_MULTIPLY" value="1" enum="LayerBlend">
+			Multiplies with what is below: darkens. Good for shadows and dirt.
+		</constant>
+		<constant name="LAYER_ADD" value="2" enum="LayerBlend">
+			Adds to what is below: brightens.
+		</constant>
+		<constant name="LAYER_SCREEN" value="3" enum="LayerBlend">
+			Lightens without burning out to white as fast as [constant LAYER_ADD].
+		</constant>
+		<constant name="LAYER_OVERLAY" value="4" enum="LayerBlend">
+			Adds contrast: multiplies dark areas below and screens bright ones.
+		</constant>
+		<constant name="LAYER_DARKEN" value="5" enum="LayerBlend">
+			Keeps the darker of the layer and what is below, per channel.
+		</constant>
+		<constant name="LAYER_LIGHTEN" value="6" enum="LayerBlend">
+			Keeps the lighter of the layer and what is below, per channel.
+		</constant>
+		<constant name="LAYER_BLEND_MAX" value="7" enum="LayerBlend">
+			Represents the size of the [enum LayerBlend] enum.
 		</constant>
 	</constants>
 </class>
