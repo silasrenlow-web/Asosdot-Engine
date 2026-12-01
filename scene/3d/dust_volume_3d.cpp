@@ -40,6 +40,19 @@
 
 Ref<ImageTexture> DustVolume3D::mote_texture;
 
+void DustVolume3D::finish_resources() {
+	mote_texture.unref();
+}
+
+// The node builds its process material and draw pass itself, from the properties
+// above. Saving them in a scene would load copies the sliders no longer reach, and
+// listing them would make them class defaults, which outlive the RenderingServer.
+void DustVolume3D::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == "process_material" || p_property.name.begins_with("draw_pass")) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	}
+}
+
 int DustVolume3D::_mote_count() const {
 	real_t volume = size.x * size.y * size.z;
 	return CLAMP(int(Math::round(volume * density)), 1, 4096);

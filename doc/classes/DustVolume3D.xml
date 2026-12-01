@@ -7,6 +7,7 @@
 		A [DustVolume3D] fills its [member size] with dust motes — tiny soft points that drift slowly, fade in and out over their lives, and hang in the air with no gravity. It is a [GPUParticles3D] configured end to end (box emission, mote texture, process material, lifetime), so placing dusty air is one node and a few sliders instead of a particle setup session.
 		The mote count follows from the box: [member density] motes per cubic metre, capped at 4096. The box starts full — the node pre-rolls its particles — so a room is dusty from the first frame.
 		Place a [DustVolume3D] inside a [LightVolume3D] shaft and the motes read as dust caught in the beam; place one across a whole room for air that feels unventilated. Because it is a [GPUParticles3D], everything particles can do (pause, restart, amount ratio) still works; the properties below simply rebuild the setup when changed.
+		[b]Note:[/b] The node builds its own [member GPUParticles3D.process_material] and draw pass mesh from these properties. They are not shown in the Inspector and not saved with the scene.
 	</description>
 	<members>
 		<member name="density" type="float" setter="set_density" getter="get_density" default="6.0">

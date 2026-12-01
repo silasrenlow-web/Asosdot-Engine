@@ -69,8 +69,12 @@ private:
 
 protected:
 	static void _bind_methods();
+	void _validate_property(PropertyInfo &p_property) const;
 
 public:
+	// Releases the shared mote texture while the RenderingServer still exists.
+	static void finish_resources();
+
 	void set_size(const Vector3 &p_size);
 	Vector3 get_size() const;
 

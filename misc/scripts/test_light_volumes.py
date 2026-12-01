@@ -50,7 +50,7 @@ func _ready() -> void:
 	volume.length = 4.0
 	volume.shear = Vector2(2, 0)
 	aabb = volume.get_aabb()
-	check("box aabb includes the shear", aabb.position.x <= 0.5 - 0.01 and aabb.get_end().x >= 3.5 - 0.01, aabb)
+	check("box aabb includes the shear", aabb.position.x <= 0.5 - 0.01 and aabb.end.x >= 3.5 - 0.01, aabb)
 	check("box aabb height", approx(aabb.size.y, 1.5), aabb)
 
 	volume.shape = LightVolume3D.SHAPE_CONE
@@ -118,8 +118,15 @@ func _ready() -> void:
 	saved_volume.shear = Vector2(1, -1)
 	root.add_child(saved_volume)
 	saved_volume.owner = root
+	var saved_dust := DustVolume3D.new()
+	saved_dust.name = "Dust"
+	saved_dust.size = Vector3(2, 3, 4)
+	root.add_child(saved_dust)
+	saved_dust.owner = root
 	check("pack works", packed.pack(root) == OK)
 	ResourceSaver.save(packed, "user://volumes.tscn")
+	var scene_text := FileAccess.get_file_as_string("user://volumes.tscn")
+	check("the dust's generated parts are not saved", not scene_text.contains("process_material") and not scene_text.contains("draw_pass_1"))
 	root.queue_free()
 	await get_tree().process_frame
 	var loaded := (load("user://volumes.tscn") as PackedScene).instantiate()
@@ -129,6 +136,12 @@ func _ready() -> void:
 	check("loaded length", approx(loaded_volume.length, 7.5))
 	check("loaded shear", loaded_volume.shear.is_equal_approx(Vector2(1, -1)))
 	check("loaded mesh rebuilt", loaded_volume.get_mesh() != null and loaded_volume.get_mesh().get_surface_count() == 1)
+	var loaded_dust := loaded.get_node("Dust") as DustVolume3D
+	check("loaded dust size", loaded_dust.size.is_equal_approx(Vector3(2, 3, 4)))
+	loaded_dust.size = Vector3(6, 2, 2)
+	var loaded_pm := loaded_dust.process_material as ParticleProcessMaterial
+	check("resizing loaded dust still moves its emission box", loaded_pm != null and loaded_pm.emission_box_extents.is_equal_approx(Vector3(3, 1, 1)))
+	check("loaded dust keeps its mote mesh", loaded_dust.draw_pass_1 is QuadMesh)
 
 	print("LIGHT_VOLUMES fails=%d" % fails)
 	get_tree().quit()
@@ -166,6 +179,9 @@ def main() -> None:
         run(command, "LIGHT_VOLUMES fails=0", work)
         log = (work / "LIGHT_VOLUMES fails=0.log").read_text(encoding="utf-8", errors="replace")
         print("\n".join(line for line in log.splitlines() if line.startswith(("PASS", "FAIL"))), flush=True)
+        # Headless parses the built-in shaders too.
+        if "SHADER ERROR" in log:
+            raise RuntimeError(log)
         print("LIGHT_VOLUMES_TEST_OK", flush=True)
 
 

@@ -43,10 +43,11 @@ namespace {
 // fades along its length, is shaped across its width by the cookie, is
 // broken up by two scrolling noise octaves (dust drifting in the light),
 // and fades where scene geometry crosses it (depth fade), so a wall edge
-// crossing the beam softens instead of slicing.
+// crossing the beam softens instead of slicing. Unshaded: the shaft is light
+// in the air, so it shows its own colour with or without lights on it.
 const char *SHAFT_SHADER = R"GLSL(
 shader_type spatial;
-render_mode blend_add, cull_disabled;
+render_mode blend_add, cull_disabled, unshaded;
 
 uniform vec4 shaft_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float intensity = 0.35;
@@ -64,6 +65,7 @@ uniform float noise_scale = 0.45;
 uniform float noise_speed = 0.06;
 uniform bool use_depth_fade = true;
 uniform float depth_fade_distance = 0.75;
+uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 
 varying vec3 local_pos;
 varying float axial;
@@ -120,8 +122,10 @@ void fragment() {
 
 	float depth_factor = 1.0;
 	if (use_depth_fade) {
-		float scene_raw = texture(DEPTH_TEXTURE, SCREEN_UV).x;
-		vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_raw, 1.0);
+		float scene_raw = textureLod(depth_texture, SCREEN_UV, 0.0).r;
+		// The Compatibility renderer keeps depth in OpenGL's -1..1 range.
+		vec4 ndc = OUTPUT_IS_SRGB ? vec4(vec3(SCREEN_UV, scene_raw) * 2.0 - 1.0, 1.0) : vec4(SCREEN_UV * 2.0 - 1.0, scene_raw, 1.0);
+		vec4 scene_view = INV_PROJECTION_MATRIX * ndc;
 		scene_view.xyz /= scene_view.w;
 		float scene_distance = -scene_view.z;
 		float fragment_distance = -VERTEX.z;
