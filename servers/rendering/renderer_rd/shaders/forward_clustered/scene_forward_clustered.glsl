@@ -526,6 +526,13 @@ void vertex_shader(vec3 vertex_input,
 	gl_Position = projection_matrix * vec4(vertex_interp, 1.0);
 #endif
 
+#ifndef MODE_RENDER_SDF
+	// Asosdot True Reflection: while a mirrored view renders, whatever is behind
+	// the mirror is clipped away. The plane is (0, 0, 0, 1) otherwise, so this
+	// never clips anything else.
+	gl_ClipDistance[0] = dot(vec4(vertex_interp, 1.0), scene_data.true_reflection_clip_plane);
+#endif
+
 #ifdef USE_MULTIVIEW
 	combined_projected = combined_projection * vec4(vertex_interp, 1.0);
 #endif
@@ -2259,6 +2266,84 @@ void fragment_shader(in SceneData scene_data) {
 			// Alpha is premultiplied.
 			indirect_specular_light = indirect_specular_light * (1.0 - ssr.a) + ssr.rgb;
 		}
+
+#if defined(TRUE_REFLECTION_USED) && !defined(USE_MULTIVIEW) && !defined(MODE_RENDER_SDF)
+		// Asosdot True Reflection: the scene seen from the camera mirrored in this
+		// surface's plane, rendered with the same projection, so the reflected
+		// point lands on this very pixel. It is the real incoming light, which
+		// makes it more accurate than probes, sky or SSR, so it replaces them.
+		// It comes after specular occlusion on purpose: that dims reflections in
+		// dark rooms by the ambient light, which would darken a mirror whose
+		// reflection already carries its own shadows.
+		{
+			uint true_reflection_slot = uint(instances.data[instance_index].compressed_aabb_size_pad.w + 0.5);
+#ifdef NORMAL_USED
+			if (true_reflection_slot > 4u) {
+				// A curved surface: look the reflection up in the cubemap captured
+				// from the object's centre. The faces are array layers; the face
+				// cameras must match the culler's (+X, -X, +Y, -Y, +Z, -Z, each
+				// looking down that axis with the up given here).
+				vec3 true_reflection_dir = mat3(inv_view_matrix) * reflect(-view, normal);
+				vec3 true_reflection_abs = abs(true_reflection_dir);
+				uint true_reflection_face;
+				vec3 true_reflection_forward;
+				vec3 true_reflection_up;
+				if (true_reflection_abs.x >= true_reflection_abs.y && true_reflection_abs.x >= true_reflection_abs.z) {
+					true_reflection_face = true_reflection_dir.x > 0.0 ? 0u : 1u;
+					true_reflection_forward = vec3(sign(true_reflection_dir.x), 0.0, 0.0);
+					true_reflection_up = vec3(0.0, 1.0, 0.0);
+				} else if (true_reflection_abs.y >= true_reflection_abs.z) {
+					true_reflection_face = true_reflection_dir.y > 0.0 ? 2u : 3u;
+					true_reflection_forward = vec3(0.0, sign(true_reflection_dir.y), 0.0);
+					true_reflection_up = vec3(0.0, 0.0, -sign(true_reflection_dir.y));
+				} else {
+					true_reflection_face = true_reflection_dir.z > 0.0 ? 4u : 5u;
+					true_reflection_forward = vec3(0.0, 0.0, sign(true_reflection_dir.z));
+					true_reflection_up = vec3(0.0, 1.0, 0.0);
+				}
+				vec3 true_reflection_right = cross(true_reflection_forward, true_reflection_up);
+				float true_reflection_depth = dot(true_reflection_dir, true_reflection_forward);
+				// Rendered images have their first row at the top, the face's up.
+				vec3 true_reflection_cube_uv = vec3(
+						0.5 + 0.5 * dot(true_reflection_dir, true_reflection_right) / true_reflection_depth,
+						0.5 - 0.5 * dot(true_reflection_dir, true_reflection_up) / true_reflection_depth,
+						float(true_reflection_face));
+				float true_reflection_cube_lod = roughness * 7.0;
+				if (true_reflection_slot == 5u) {
+					indirect_specular_light = textureLod(sampler2DArray(true_reflection_cube_0, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_cube_uv, true_reflection_cube_lod).rgb;
+				} else if (true_reflection_slot == 6u) {
+					indirect_specular_light = textureLod(sampler2DArray(true_reflection_cube_1, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_cube_uv, true_reflection_cube_lod).rgb;
+				} else if (true_reflection_slot == 7u) {
+					indirect_specular_light = textureLod(sampler2DArray(true_reflection_cube_2, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_cube_uv, true_reflection_cube_lod).rgb;
+				} else {
+					indirect_specular_light = textureLod(sampler2DArray(true_reflection_cube_3, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_cube_uv, true_reflection_cube_lod).rgb;
+				}
+			} else
+#endif
+					if (true_reflection_slot > 0u) {
+				// A normal map tilts the surface away from its plane; shift the
+				// lookup by that tilt so ripples and bumps wobble the reflection.
+#ifdef NORMAL_USED
+				vec2 true_reflection_offset = (normal.xy - geo_normal.xy) * 0.15;
+#else
+				vec2 true_reflection_offset = vec2(0.0);
+#endif
+				vec2 true_reflection_uv = clamp(screen_uv + true_reflection_offset, vec2(0.0), vec2(1.0));
+				float true_reflection_lod = roughness * 7.0;
+				vec3 true_reflection_light;
+				if (true_reflection_slot == 1u) {
+					true_reflection_light = textureLod(sampler2D(true_reflection_0, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_uv, true_reflection_lod).rgb;
+				} else if (true_reflection_slot == 2u) {
+					true_reflection_light = textureLod(sampler2D(true_reflection_1, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_uv, true_reflection_lod).rgb;
+				} else if (true_reflection_slot == 3u) {
+					true_reflection_light = textureLod(sampler2D(true_reflection_2, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_uv, true_reflection_lod).rgb;
+				} else {
+					true_reflection_light = textureLod(sampler2D(true_reflection_3, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), true_reflection_uv, true_reflection_lod).rgb;
+				}
+				indirect_specular_light = true_reflection_light;
+			}
+		}
+#endif
 	}
 #endif // AMBIENT_LIGHT_DISABLED
 

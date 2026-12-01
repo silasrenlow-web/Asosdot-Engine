@@ -434,6 +434,16 @@
 		<member name="transparency" type="int" setter="set_transparency" getter="get_transparency" enum="BaseMaterial3D.Transparency" default="0">
 			The material's transparency mode. Some transparency modes will disable shadow casting. Any transparency mode other than [constant TRANSPARENCY_DISABLED] has a greater performance impact compared to opaque rendering. See also [member blend_mode].
 		</member>
+		<member name="true_reflection_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], a surface with this material reflects the real scene: everything around it, lit by every light and shadow, including what is off screen or hidden behind other objects, rather than an approximation from the sky, [ReflectionProbe]s or screen space reflections. Mirrors, polished floors, still water, glass, eyes and chrome are typical uses.
+			The reflection follows the material like any other: [member roughness] blurs it and [member metallic] and [member metallic_specular] set how strong it is. For a mirror, use a [member metallic] of [code]1.0[/code] and a [member roughness] of [code]0.0[/code]. A [member normal_texture] ripples it.
+			How it is made depends on the shape, and is picked automatically:
+			- [b]Flat[/b] (every face of the object that uses this material lies in one plane): an exact mirror image, the scene rendered from the camera mirrored in that plane. Objects on the same plane (a tiled floor, a row of windows) share one.
+			- [b]Curved[/b] (an eyeball, a chrome ball, a car body): a cubemap of the scene captured live from the object's centre, looked up by reflection direction. For something small compared to what it reflects, like an eye, this is close to exact; on large objects, things very close by are slightly misplaced. Anything inside the object's bounds (an eye's iris and sclera under its cornea) is left out of its capture.
+			Use [member GeometryInstance3D.true_reflection_visibility] to keep objects out of reflections or to show them only in reflections.
+			[b]Note:[/b] Each reflecting plane on screen renders the scene once more, at [member ProjectSettings.rendering/reflections/true_reflection/resolution_scale]; at most [member ProjectSettings.rendering/reflections/true_reflection/max_reflections] planes are drawn per camera, the biggest on screen first. Each curved object renders [member ProjectSettings.rendering/reflections/true_reflection/curved_faces_per_frame] cubemap faces per frame at [member ProjectSettings.rendering/reflections/true_reflection/curved_resolution], for at most [member ProjectSettings.rendering/reflections/true_reflection/max_curved_reflections] objects. Screen space effects, SDFGI, volumetric fog and glow are left out of the reflected image.
+			[b]Note:[/b] Only supported when using the Forward+ rendering method, and not in XR. Elsewhere the surface keeps its usual reflections.
+		</member>
 		<member name="use_fov_override" type="bool" setter="set_flag" getter="get_flag" default="false">
 			If [code]true[/code] use [member fov_override] to override the [Camera3D]'s field of view angle.
 		</member>
@@ -647,7 +657,10 @@
 		<constant name="FEATURE_BENT_NORMAL_MAPPING" value="12" enum="Feature">
 			Constant for setting [member bent_normal_enabled].
 		</constant>
-		<constant name="FEATURE_MAX" value="13" enum="Feature">
+		<constant name="FEATURE_TRUE_REFLECTION" value="13" enum="Feature">
+			Constant for setting [member true_reflection_enabled].
+		</constant>
+		<constant name="FEATURE_MAX" value="14" enum="Feature">
 			Represents the size of the [enum Feature] enum.
 		</constant>
 		<constant name="BLEND_MODE_MIX" value="0" enum="BlendMode">

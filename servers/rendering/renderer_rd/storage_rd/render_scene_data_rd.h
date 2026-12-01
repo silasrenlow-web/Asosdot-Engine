@@ -50,6 +50,12 @@ public:
 	bool cam_orthogonal = false;
 	bool flip_y = false;
 
+	// Asosdot True Reflection: set while rendering a mirrored view, to clip away
+	// what lies behind the mirror (world space; see CameraData).
+	bool true_reflection_clip = false;
+	Plane true_reflection_clip_plane;
+	float true_reflection_clip_offset = 0.0f;
+
 	// For billboards to cast correct shadows.
 	Transform3D main_cam_transform;
 
@@ -181,6 +187,9 @@ private:
 		float IBL_exposure_normalization; // Adjusts for baked exposure.
 		uint32_t camera_visible_layers;
 		float pass_alpha_multiplier;
+
+		// View space, written to gl_ClipDistance. (0, 0, 0, 1) clips nothing.
+		float true_reflection_clip_plane[4];
 	};
 
 	struct UBODATA {

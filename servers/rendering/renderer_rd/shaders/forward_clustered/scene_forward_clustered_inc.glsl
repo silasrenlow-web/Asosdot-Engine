@@ -489,6 +489,19 @@ layout(set = 1, binding = 38) uniform texture2D asos_rt_gi;
 layout(set = 1, binding = 39) uniform texture2D asos_rt_reflection;
 #endif // USE_MULTIVIEW
 
+// Asosdot True Reflection: the scene rendered from the camera mirrored in each
+// reflecting plane, with a mip chain for rough surfaces. Never multiview.
+layout(set = 1, binding = 40) uniform texture2D true_reflection_0;
+layout(set = 1, binding = 41) uniform texture2D true_reflection_1;
+layout(set = 1, binding = 42) uniform texture2D true_reflection_2;
+layout(set = 1, binding = 43) uniform texture2D true_reflection_3;
+// And for curved surfaces, the six faces of a cubemap captured from the
+// object's centre, as array layers (see the lookup in the scene shader).
+layout(set = 1, binding = 44) uniform texture2DArray true_reflection_cube_0;
+layout(set = 1, binding = 45) uniform texture2DArray true_reflection_cube_1;
+layout(set = 1, binding = 46) uniform texture2DArray true_reflection_cube_2;
+layout(set = 1, binding = 47) uniform texture2DArray true_reflection_cube_3;
+
 #endif
 
 vec4 normal_roughness_compatibility(vec4 p_normal_roughness) {

@@ -1976,6 +1976,14 @@
 				Sets the [param flag] for a given [param instance] to [param enabled].
 			</description>
 		</method>
+		<method name="instance_geometry_set_true_reflection_visibility">
+			<return type="void" />
+			<param index="0" name="instance" type="RID" />
+			<param index="1" name="visibility" type="int" enum="RenderingServer.TrueReflectionVisibility" />
+			<description>
+				Sets whether the instance shows up in True Reflections. Equivalent to [member GeometryInstance3D.true_reflection_visibility].
+			</description>
+		</method>
 		<method name="instance_geometry_set_lightmap">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />
@@ -6325,6 +6333,15 @@
 		</constant>
 		<constant name="SHADOW_CASTING_SETTING_SHADOWS_ONLY" value="3" enum="ShadowCastingSetting">
 			Only render the shadows from the object. The object itself will not be drawn.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_VISIBLE" value="0" enum="TrueReflectionVisibility">
+			The instance is seen directly and in True Reflections.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_HIDDEN" value="1" enum="TrueReflectionVisibility">
+			The instance is seen directly but never in True Reflections.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_ONLY" value="2" enum="TrueReflectionVisibility">
+			The instance is only seen in True Reflections, not directly.
 		</constant>
 		<constant name="VISIBILITY_RANGE_FADE_DISABLED" value="0" enum="VisibilityRangeFadeMode" keywords="LOD_FADE_DISABLED">
 			Disable visibility range fading for the given instance.

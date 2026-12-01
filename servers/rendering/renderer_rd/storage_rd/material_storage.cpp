@@ -2618,6 +2618,19 @@ bool MaterialStorage::material_casts_shadows(RID p_material) {
 	return true; //by default everything casts shadows
 }
 
+bool MaterialStorage::material_uses_true_reflection(RID p_material) {
+	Material *material = material_owner.get_or_null(p_material);
+	if (!material || !material->shader || !material->shader->data) {
+		return false;
+	}
+	// A next pass is drawn on top of the same surface, so it may ask for the
+	// reflection just as well as the first pass.
+	if (material->shader->data->uses_true_reflection()) {
+		return true;
+	}
+	return material->next_pass.is_valid() && material_uses_true_reflection(material->next_pass);
+}
+
 RSE::CullMode RendererRD::MaterialStorage::material_get_cull_mode(RID p_material) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, RSE::CULL_MODE_DISABLED);

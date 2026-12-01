@@ -61,6 +61,9 @@ public:
 	virtual void set_lightmap_capture(const Color *p_sh9) = 0;
 	virtual void set_instance_shader_uniforms_offset(int32_t p_offset) = 0;
 	virtual void set_cast_double_sided_shadows(bool p_enable) = 0;
+	// Asosdot: which True Reflection the surfaces of this instance that ask for
+	// one sample in the next render, or -1 for none.
+	virtual void set_true_reflection_layer(int32_t p_layer) = 0;
 
 	virtual void reset_motion_vectors() = 0;
 
@@ -111,6 +114,8 @@ public:
 
 	int32_t shader_uniforms_offset = -1;
 
+	int32_t true_reflection_layer = -1;
+
 	struct Data {
 		//data used less often goes into regular heap
 		RID base;
@@ -148,6 +153,7 @@ public:
 	virtual void set_use_dynamic_gi(bool p_enable) override;
 	virtual void set_instance_shader_uniforms_offset(int32_t p_offset) override;
 	virtual void set_cast_double_sided_shadows(bool p_enable) override;
+	virtual void set_true_reflection_layer(int32_t p_layer) override { true_reflection_layer = p_layer; }
 
 	virtual void reset_motion_vectors() override;
 

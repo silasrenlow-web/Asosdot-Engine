@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_map.h"
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -82,6 +83,9 @@ private:
 
 	mutable RID_Owner<CameraAttributes, true> camera_attributes_owner;
 
+	// Asosdot: the twin a True Reflection is rendered with (see below).
+	HashMap<RID, RID> true_reflection_copies;
+
 public:
 	static RendererCameraAttributes *get_singleton() { return singleton; }
 
@@ -94,6 +98,12 @@ public:
 	RID camera_attributes_allocate();
 	void camera_attributes_initialize(RID p_rid);
 	void camera_attributes_free(RID p_rid);
+
+	// Asosdot: the attributes a True Reflection is rendered with. Exposure is
+	// kept so the reflected light matches the frame it is composited into, but
+	// the effects that change the image itself (depth of field, motion blur,
+	// gaze focus, auto exposure) are off; the main frame applies them on top.
+	RID camera_attributes_get_true_reflection_copy(RID p_camera_attributes);
 
 	void camera_attributes_set_dof_blur_quality(RSE::DOFBlurQuality p_quality, bool p_use_jitter);
 	void camera_attributes_set_dof_blur_bokeh_shape(RSE::DOFBokehShape p_shape);

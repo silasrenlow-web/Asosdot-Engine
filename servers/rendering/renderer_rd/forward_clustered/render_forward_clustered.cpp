@@ -898,6 +898,12 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		instance_data.set_compressed_aabb(surface_aabb);
 		instance_data.set_uv_scale(uv_scale);
 
+		// Asosdot True Reflection: the w of the AABB size is padding, so it carries
+		// which reflection this surface samples, plus one (zero samples none). Only
+		// surfaces whose own material asked for it take one: a mirror's frame stays
+		// as it is even though the mirror glass is the same object.
+		instance_data.compressed_aabb_size[3] = (inst->true_reflection_layer >= 0 && surface->shader->uses_true_reflection_mode) ? float(inst->true_reflection_layer + 1) : 0.0f;
+
 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
 
 		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
@@ -4091,6 +4097,26 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		RID rt_shadow = (rb.is_valid() && rb->has_texture(RB_SCOPE_ASOS, RB_RT_SHADOW_BLUR)) ? rb->get_texture(RB_SCOPE_ASOS, RB_RT_SHADOW_BLUR) : RID();
 		RID texture = rt_shadow.is_valid() ? rt_shadow : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		u.append_id(texture);
+		uniforms.push_back(u);
+	}
+
+	// Asosdot True Reflection: one mip chained image per reflecting plane, black
+	// where unused (shadow and depth passes, and planes with no reflection).
+	for (uint32_t i = 0; i < (uint32_t)MAX_TRUE_REFLECTIONS; i++) {
+		RD::Uniform u;
+		u.binding = 40 + i;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID source = (p_render_data != nullptr && !is_multiview) ? true_reflection_get_source(i) : RID();
+		u.append_id(source.is_valid() ? source : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
+		uniforms.push_back(u);
+	}
+	// And one six layer image (the faces of a cubemap) per curved object.
+	for (uint32_t i = 0; i < (uint32_t)MAX_TRUE_REFLECTION_CUBES; i++) {
+		RD::Uniform u;
+		u.binding = 44 + i;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID source = (p_render_data != nullptr && !is_multiview) ? true_reflection_get_cube_source(i) : RID();
+		u.append_id(source.is_valid() ? source : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK));
 		uniforms.push_back(u);
 	}
 

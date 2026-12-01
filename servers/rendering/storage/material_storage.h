@@ -90,6 +90,9 @@ public:
 
 	virtual bool material_is_animated(RID p_material) = 0;
 	virtual bool material_casts_shadows(RID p_material) = 0;
+	// Asosdot: whether the material asks for a planar True Reflection. Renderers
+	// without one answer false, so the scene falls back to its usual reflections.
+	virtual bool material_uses_true_reflection(RID p_material) { return false; }
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const = 0;
 
 	struct InstanceShaderParam {

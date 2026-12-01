@@ -43,6 +43,10 @@ RendererEnvironmentStorage::RendererEnvironmentStorage() {
 }
 
 RendererEnvironmentStorage::~RendererEnvironmentStorage() {
+	for (const KeyValue<RID, RID> &E : true_reflection_copies) {
+		environment_owner.free(E.value);
+	}
+	true_reflection_copies.clear();
 	singleton = nullptr;
 }
 
@@ -57,7 +61,42 @@ void RendererEnvironmentStorage::environment_initialize(RID p_rid) {
 }
 
 void RendererEnvironmentStorage::environment_free(RID p_rid) {
+	RID *copy = true_reflection_copies.getptr(p_rid);
+	if (copy) {
+		environment_owner.free(*copy);
+		true_reflection_copies.erase(p_rid);
+	}
 	environment_owner.free(p_rid);
+}
+
+RID RendererEnvironmentStorage::environment_get_true_reflection_copy(RID p_env) {
+	const Environment *source = environment_owner.get_or_null(p_env);
+	if (!source) {
+		return RID();
+	}
+
+	RID *existing = true_reflection_copies.getptr(p_env);
+	RID copy_rid;
+	if (existing) {
+		copy_rid = *existing;
+	} else {
+		copy_rid = environment_owner.make_rid(*source);
+		true_reflection_copies.insert(p_env, copy_rid);
+		// make_rid may have grown the storage, so look the source up again.
+		source = environment_owner.get_or_null(p_env);
+	}
+
+	Environment *copy = environment_owner.get_or_null(copy_rid);
+	ERR_FAIL_NULL_V(copy, RID());
+	*copy = *source;
+	copy->ssr_enabled = false;
+	copy->ssao_enabled = false;
+	copy->ssil_enabled = false;
+	copy->sdfgi_enabled = false;
+	copy->asos_lighting = false;
+	copy->volumetric_fog_enabled = false;
+	copy->glow_enabled = false;
+	return copy_rid;
 }
 
 // Background

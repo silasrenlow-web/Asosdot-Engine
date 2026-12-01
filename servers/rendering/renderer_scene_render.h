@@ -275,6 +275,36 @@ public:
 	// need no changes.
 	virtual void lens_flare_update_list(const LocalVector<LensFlareInstance> &p_flares, float p_ghost_limit) {}
 
+	// Asosdot True Reflection: surfaces whose material asks for it reflect the
+	// real scene. A flat one shows a planar reflection, the scene rendered again
+	// from the camera mirrored in the surface's plane. A curved one (an eyeball,
+	// a chrome ball) samples a live cubemap captured from the object's centre.
+	// The culler does those renders and hands the results over; the backend only
+	// has to keep them and sample them.
+	enum {
+		MAX_TRUE_REFLECTIONS = 4,
+		MAX_TRUE_REFLECTION_CUBES = 4,
+	};
+
+	// Default false, so backends without the pass need no changes and the
+	// culler never spends a render on them.
+	virtual bool true_reflection_is_supported() const { return false; }
+	// Called after a mirrored view has been rendered into p_reflection_buffers,
+	// to turn its image into something the main pass can sample at any
+	// roughness (a mip chain).
+	virtual void true_reflection_finish(const Ref<RenderSceneBuffers> &p_reflection_buffers) {}
+	// Called after one face of a curved object's cubemap has been rendered into
+	// p_cube_buffers, to copy it into that cube's face p_face (and its mips).
+	virtual void true_reflection_store_cube_face(const Ref<RenderSceneBuffers> &p_cube_buffers, uint32_t p_face) {}
+	// The reflections the next render_scene() samples. Geometry instances with
+	// true_reflection_layer == i read planar slot i; those with
+	// MAX_TRUE_REFLECTIONS + i read cube slot i. Counts of zero clear them, which
+	// the culler does once the camera has been rendered.
+	virtual void true_reflection_set_sources(const Ref<RenderSceneBuffers> *p_planar_buffers, uint32_t p_planar_count, const Ref<RenderSceneBuffers> *p_cube_buffers, uint32_t p_cube_count) {}
+	// Lighter twins of an environment and camera attributes for the mirrored
+	// render: see the storage classes for what they leave out.
+	RID environment_get_true_reflection_copy(RID p_env) { return environment_storage.environment_get_true_reflection_copy(p_env); }
+
 	void environment_set_asos_lighting(RID p_env, bool p_enabled);
 	void environment_set_asos_lighting_params(RID p_env, uint32_t p_features, int p_rays,
 			float p_ao_radius, float p_ao_intensity, float p_gi_intensity,
@@ -363,6 +393,14 @@ public:
 		Projection view_projection[RendererSceneRender::MAX_RENDER_VIEWS];
 		Vector2 taa_jitter;
 		float taa_frame_count = 0.0f;
+
+		// Asosdot True Reflection: set for the mirrored render of a reflecting
+		// plane. Geometry on the far side of the plane (behind the mirror) is
+		// clipped away, everything closer than true_reflection_clip_offset to
+		// the near side too so the mirror's own surface never draws itself.
+		bool true_reflection_pass = false;
+		Plane true_reflection_clip_plane;
+		float true_reflection_clip_offset = 0.0f;
 
 		void set_camera(const Transform3D p_transform, const Projection p_projection, bool p_is_orthogonal, bool p_vaspect, const Vector2 &p_taa_jitter = Vector2(), float p_taa_frame_count = 0.0f, uint32_t p_visible_layers = 0xFFFFFFFF);
 		void set_multiview_camera(uint32_t p_view_count, const Transform3D *p_transforms, const Projection *p_projections, bool p_is_orthogonal, bool p_vaspect, uint32_t p_visible_layers = 0xFFFFFFFF);

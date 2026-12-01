@@ -528,6 +528,14 @@ RID RendererSceneCull::scenario_get_environment(RID p_scenario) {
 }
 
 void RendererSceneCull::scenario_remove_viewport_visibility_mask(RID p_scenario, RID p_viewport) {
+	// Asosdot True Reflection: a viewport leaving its world (or being freed, which
+	// goes through here) has no more use for its mirrored views.
+	TrueReflectionViewport *true_reflection_targets = true_reflection_viewports.getptr(p_viewport);
+	if (true_reflection_targets) {
+		_true_reflection_free_targets(*true_reflection_targets);
+		true_reflection_viewports.erase(p_viewport);
+	}
+
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	if (!scenario->viewport_visibility_masks.has(p_viewport)) {
@@ -903,6 +911,9 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 
 	if (instance->scenario) {
 		instance->scenario->instances.remove(&instance->scenario_item);
+		if (instance->true_reflection_item.in_list()) {
+			instance->scenario->true_reflection_instances.remove(&instance->true_reflection_item);
+		}
 
 		if (instance->indexer_id.is_valid()) {
 			_unpair_instance(instance);
@@ -1567,6 +1578,23 @@ void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instanc
 	_instance_queue_update(instance, false, true);
 }
 
+void RendererSceneCull::instance_geometry_set_true_reflection_visibility(RID p_instance, RSE::TrueReflectionVisibility p_visibility) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+
+	instance->true_reflection_visibility = p_visibility;
+
+	if (instance->scenario && instance->array_index >= 0) {
+		InstanceData &idata = instance->scenario->instance_data[instance->array_index];
+		idata.flags &= ~(InstanceData::FLAG_TRUE_REFLECTION_HIDDEN | InstanceData::FLAG_TRUE_REFLECTION_ONLY);
+		if (p_visibility == RSE::TRUE_REFLECTION_VISIBILITY_HIDDEN) {
+			idata.flags |= InstanceData::FLAG_TRUE_REFLECTION_HIDDEN;
+		} else if (p_visibility == RSE::TRUE_REFLECTION_VISIBILITY_ONLY) {
+			idata.flags |= InstanceData::FLAG_TRUE_REFLECTION_ONLY;
+		}
+	}
+}
+
 void RendererSceneCull::instance_geometry_set_material_override(RID p_instance, RID p_material) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
@@ -2045,6 +2073,11 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 		if (p_instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_SHADOWS_ONLY) {
 			idata.flags |= InstanceData::FLAG_CAST_SHADOWS_ONLY;
+		}
+		if (p_instance->true_reflection_visibility == RSE::TRUE_REFLECTION_VISIBILITY_HIDDEN) {
+			idata.flags |= InstanceData::FLAG_TRUE_REFLECTION_HIDDEN;
+		} else if (p_instance->true_reflection_visibility == RSE::TRUE_REFLECTION_VISIBILITY_ONLY) {
+			idata.flags |= InstanceData::FLAG_TRUE_REFLECTION_ONLY;
 		}
 		if (p_instance->redraw_if_visible) {
 			idata.flags |= InstanceData::FLAG_REDRAW_IF_VISIBLE;
@@ -3011,7 +3044,14 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	// For now just cull on the first camera
 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
 
+	// Asosdot True Reflection: the mirrored views go first, so the main pass can
+	// sample them. Afterwards the instances are told to sample nothing again, as
+	// the next camera may be another viewport that has none.
+	_render_true_reflections(&camera_data, p_render_buffers, environment, camera->attributes, camera->visible_layers, p_scenario, p_viewport, p_viewport_size, p_shadow_atlas, p_screen_mesh_lod_threshold, p_window_output_max_value);
+
 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, camera->lens_flare_cull_mask, camera->lens_flare_max_count, camera->lens_flare_ghost_limit, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+
+	_true_reflection_clear_assignments();
 #endif
 }
 
@@ -3212,7 +3252,10 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						vnd->just_visible = true;
 					}
 					vnd->visible_in_frame = RSG::rasterizer->get_frame_number();
-				} else if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY)) {
+				} else if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY) &&
+						// Asosdot True Reflection: some objects only show in a mirror,
+						// some never do, and a mirror never draws into its own image.
+						!(idata.flags & (cull_data.true_reflection_pass ? (InstanceData::FLAG_TRUE_REFLECTION_HIDDEN | InstanceData::FLAG_TRUE_REFLECTION_SKIP) : InstanceData::FLAG_TRUE_REFLECTION_ONLY))) {
 					bool keep = true;
 
 					if (idata.flags & InstanceData::FLAG_REDRAW_IF_VISIBLE) {
@@ -3643,7 +3686,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		scene_render->lens_flare_update_list(visible_flares, p_lens_flare_ghost_limit);
 	}
 
-	if (p_reflection_probe.is_null()) {
+	if (p_reflection_probe.is_null() && !true_reflection_rendering) {
 		//no rendering code here, this is only to set up what needs to be done, request regions, etc.
 		scene_render->sdfgi_update(p_render_buffers, p_environment, camera_position); //update conditions for SDFGI (whether its used or not)
 	}
@@ -3762,7 +3805,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.cam_transform = p_camera_data->main_transform;
 		cull_data.visible_layers = p_visible_layers;
 		cull_data.render_reflection_probe = render_reflection_probe;
-		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
+		// The occlusion buffer was drawn from the real camera, so it says nothing
+		// about what a mirrored view can see.
+		cull_data.occlusion_buffer = true_reflection_rendering ? nullptr : RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
+		cull_data.true_reflection_pass = true_reflection_rendering;
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 #ifdef DEBUG_CULL_TIME
@@ -4031,7 +4077,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	RID occluders_tex;
 	const RendererSceneRender::CameraData *prev_camera_data = p_camera_data;
-	if (p_viewport.is_valid()) {
+	if (p_viewport.is_valid() && !true_reflection_rendering) {
 		occluders_tex = RSG::viewport->viewport_get_occluder_debug_texture(p_viewport);
 		prev_camera_data = RSG::viewport->viewport_get_prev_camera_data(p_viewport);
 	}
@@ -4045,7 +4091,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		thread_local LocalVector<RendererSceneRender::RaytracingInstance> rt_instances;
 		rt_instances.clear();
 
-		if (p_environment.is_valid() && scene_render->environment_get_asos_lighting(p_environment)) {
+		// A mirrored view never traces (its environment has Asos Lighting off),
+		// and rebuilding the structure here would throw away the main view's.
+		if (true_reflection_rendering) {
+			// Nothing to do.
+		} else if (p_environment.is_valid() && scene_render->environment_get_asos_lighting(p_environment)) {
 			for (SelfList<Instance> *E = scenario->instances.first(); E; E = E->next()) {
 				Instance *ins = E->self();
 				if (ins->base_type != RSE::INSTANCE_MESH || !ins->visible || ins->base.is_null()) {
@@ -4060,12 +4110,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			}
 		}
 
-		scene_render->raytracing_update_tlas(rt_instances);
+		if (!true_reflection_rendering) {
+			scene_render->raytracing_update_tlas(rt_instances);
+		}
 	}
 
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
-	if (p_viewport.is_valid()) {
+	if (p_viewport.is_valid() && !true_reflection_rendering) {
 		RSG::viewport->viewport_set_prev_camera_data(p_viewport, p_camera_data);
 	}
 
@@ -4751,6 +4803,25 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			}
 
 			geom->material_is_animated = is_animated;
+
+			// Asosdot True Reflection: which surfaces want one and their plane.
+			{
+				thread_local LocalVector<RID> surface_materials;
+				surface_materials.clear();
+				if (p_instance->base_type == RSE::INSTANCE_MESH && p_instance->base.is_valid()) {
+					const int surface_count = RSG::mesh_storage->mesh_get_surface_count(p_instance->base);
+					for (int i = 0; i < surface_count; i++) {
+						if (p_instance->material_override.is_valid()) {
+							surface_materials.push_back(p_instance->material_override);
+						} else if (i < p_instance->materials.size() && p_instance->materials[i].is_valid()) {
+							surface_materials.push_back(p_instance->materials[i]);
+						} else {
+							surface_materials.push_back(RSG::mesh_storage->mesh_surface_get_material(p_instance->base, i));
+						}
+					}
+				}
+				_true_reflection_update_instance(p_instance, surface_materials);
+			}
 
 			if (p_instance->instance_uniforms.materials_finish(p_instance->self)) {
 				geom->geometry_instance->set_instance_shader_uniforms_offset(p_instance->instance_uniforms.location());

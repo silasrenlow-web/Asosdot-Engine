@@ -72,6 +72,9 @@
 			[b]Note:[/b] [member transparency] is clamped between [code]0.0[/code] and [code]1.0[/code], so this property cannot be used to make transparent materials more opaque than they originally are.
 			[b]Note:[/b] Only supported when using the Forward+ rendering method. When using the Mobile or Compatibility rendering method, [member transparency] is ignored and is considered as always being [code]0.0[/code].
 		</member>
+		<member name="true_reflection_visibility" type="int" setter="set_true_reflection_visibility" getter="get_true_reflection_visibility" enum="GeometryInstance3D.TrueReflectionVisibility" default="0" keywords="mirror, reflection exclude">
+			Whether this object shows up in True Reflections (see [member BaseMaterial3D.true_reflection_enabled]). Exclude an object with [constant TRUE_REFLECTION_VISIBILITY_HIDDEN], or use [constant TRUE_REFLECTION_VISIBILITY_ONLY] for something only a mirror should show, such as a first person character's body.
+		</member>
 		<member name="visibility_range_begin" type="float" setter="set_visibility_range_begin" getter="get_visibility_range_begin" default="0.0" keywords="lod_begin, hlod_begin">
 			Starting distance from which the GeometryInstance3D will be visible, taking [member visibility_range_begin_margin] into account as well. The default value of 0 is used to disable the range check.
 		</member>
@@ -105,6 +108,15 @@
 		<constant name="SHADOW_CASTING_SETTING_SHADOWS_ONLY" value="3" enum="ShadowCastingSetting">
 			Will only show the shadows casted from this object.
 			In other words, the actual mesh will not be visible, only the shadows casted from the mesh will be.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_VISIBLE" value="0" enum="TrueReflectionVisibility">
+			The object is seen directly and in True Reflections.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_HIDDEN" value="1" enum="TrueReflectionVisibility">
+			The object is seen directly but never in True Reflections.
+		</constant>
+		<constant name="TRUE_REFLECTION_VISIBILITY_ONLY" value="2" enum="TrueReflectionVisibility">
+			The object is only seen in True Reflections, not directly. Its shadows are still governed by [member cast_shadow].
 		</constant>
 		<constant name="GI_MODE_DISABLED" value="0" enum="GIMode">
 			Disabled global illumination mode. Use for dynamic objects that do not contribute to global illumination (such as characters). When using [VoxelGI] and SDFGI, the geometry will [i]receive[/i] indirect lighting and reflections but the geometry will not be considered in GI baking.

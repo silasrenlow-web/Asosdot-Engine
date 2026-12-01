@@ -42,6 +42,10 @@ RendererCameraAttributes::RendererCameraAttributes() {
 }
 
 RendererCameraAttributes::~RendererCameraAttributes() {
+	for (const KeyValue<RID, RID> &E : true_reflection_copies) {
+		camera_attributes_owner.free(E.value);
+	}
+	true_reflection_copies.clear();
 	singleton = nullptr;
 }
 
@@ -54,7 +58,39 @@ void RendererCameraAttributes::camera_attributes_initialize(RID p_rid) {
 }
 
 void RendererCameraAttributes::camera_attributes_free(RID p_rid) {
+	RID *copy = true_reflection_copies.getptr(p_rid);
+	if (copy) {
+		camera_attributes_owner.free(*copy);
+		true_reflection_copies.erase(p_rid);
+	}
 	camera_attributes_owner.free(p_rid);
+}
+
+RID RendererCameraAttributes::camera_attributes_get_true_reflection_copy(RID p_camera_attributes) {
+	const CameraAttributes *source = camera_attributes_owner.get_or_null(p_camera_attributes);
+	if (!source) {
+		return RID();
+	}
+
+	RID *existing = true_reflection_copies.getptr(p_camera_attributes);
+	RID copy_rid;
+	if (existing) {
+		copy_rid = *existing;
+	} else {
+		copy_rid = camera_attributes_owner.make_rid(*source);
+		true_reflection_copies.insert(p_camera_attributes, copy_rid);
+		source = camera_attributes_owner.get_or_null(p_camera_attributes);
+	}
+
+	CameraAttributes *copy = camera_attributes_owner.get_or_null(copy_rid);
+	ERR_FAIL_NULL_V(copy, RID());
+	*copy = *source;
+	copy->use_auto_exposure = false;
+	copy->dof_blur_far_enabled = false;
+	copy->dof_blur_near_enabled = false;
+	copy->motion_blur_enabled = false;
+	copy->gaze_focus_enabled = false;
+	return copy_rid;
 }
 
 void RendererCameraAttributes::camera_attributes_set_dof_blur_quality(RSE::DOFBlurQuality p_quality, bool p_use_jitter) {

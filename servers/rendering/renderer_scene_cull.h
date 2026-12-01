@@ -287,6 +287,11 @@ public:
 			FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN = (1 << 22),
 			FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY = (1 << 23),
 			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+			// Asosdot True Reflection visibility, and the reflecting surfaces of
+			// the plane being rendered, which never draw into their own reflection.
+			FLAG_TRUE_REFLECTION_HIDDEN = (1 << 25),
+			FLAG_TRUE_REFLECTION_ONLY = (1 << 26),
+			FLAG_TRUE_REFLECTION_SKIP = (1 << 27),
 		};
 
 		uint32_t flags = 0;
@@ -358,6 +363,8 @@ public:
 		HashMap<RID, uint64_t> viewport_visibility_masks;
 
 		SelfList<Instance>::List instances;
+		// Asosdot: instances with a surface whose material asks for a True Reflection.
+		SelfList<Instance>::List true_reflection_instances;
 
 		LocalVector<RID> dynamic_lights;
 
@@ -432,6 +439,15 @@ public:
 		Vector<RID> materials;
 
 		RSE::ShadowCastingSetting cast_shadows;
+
+		// Asosdot True Reflection. The plane is in the instance's local space and
+		// only valid while true_reflection_planar is set: every surface that asks
+		// for a reflection lies in it, give or take true_reflection_thickness.
+		RSE::TrueReflectionVisibility true_reflection_visibility = RSE::TRUE_REFLECTION_VISIBILITY_VISIBLE;
+		bool true_reflection_planar = false;
+		Plane true_reflection_plane;
+		float true_reflection_thickness = 0.0f;
+		SelfList<Instance> true_reflection_item;
 
 		uint32_t layer_mask;
 		// Set once a decal has been limited to this object. What the renderer gets as
@@ -575,6 +591,7 @@ public:
 		}
 
 		Instance() :
+				true_reflection_item(this),
 				scenario_item(this),
 				update_item(this) {
 			base_type = RSE::INSTANCE_NONE;
@@ -1122,6 +1139,7 @@ public:
 
 	virtual void instance_geometry_set_flag(RID p_instance, RSE::InstanceFlags p_flags, bool p_enabled);
 	virtual void instance_geometry_set_cast_shadows_setting(RID p_instance, RSE::ShadowCastingSetting p_shadow_casting_setting);
+	virtual void instance_geometry_set_true_reflection_visibility(RID p_instance, RSE::TrueReflectionVisibility p_visibility);
 	virtual void instance_geometry_set_material_override(RID p_instance, RID p_material);
 	virtual void instance_geometry_set_material_overlay(RID p_instance, RID p_material);
 
@@ -1213,6 +1231,7 @@ public:
 		const RendererSceneOcclusionCull::HZBuffer *occlusion_buffer;
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
+		bool true_reflection_pass = false;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
@@ -1224,6 +1243,64 @@ public:
 
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, uint32_t p_lens_flare_cull_mask, uint32_t p_lens_flare_max_count, float p_lens_flare_ghost_limit, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
+
+	/* Asosdot TRUE REFLECTION */
+
+	// Each viewport keeps one render target per reflecting plane it can show,
+	// so the mirrored renders reuse their buffers frame to frame.
+	struct TrueReflectionTarget {
+		RID render_target;
+		Ref<RenderSceneBuffers> buffers;
+		Size2i size;
+	};
+	struct TrueReflectionViewport {
+		TrueReflectionTarget targets[RendererSceneRender::MAX_TRUE_REFLECTIONS];
+		uint64_t last_used_frame = 0;
+	};
+	HashMap<RID, TrueReflectionViewport> true_reflection_viewports;
+
+	// Curved surfaces sample a cubemap captured from the object's centre. It
+	// does not depend on the camera, so the slots are shared by every viewport,
+	// and a slot sticks to its object so the faces can be refreshed a few per
+	// frame instead of all six.
+	struct TrueReflectionCube {
+		RID render_target;
+		Ref<RenderSceneBuffers> buffers;
+		int size = 0;
+		RID owner; // The instance it captures for.
+		uint64_t updated_frame = 0;
+		uint64_t last_used_frame = 0;
+		uint32_t next_face = 0;
+		bool complete = false;
+	};
+	TrueReflectionCube true_reflection_cubes[RendererSceneRender::MAX_TRUE_REFLECTION_CUBES];
+
+	// Plane fits are read back from the GPU, so they are kept per mesh surface
+	// and reused by every instance of that mesh until the mesh changes.
+	struct TrueReflectionSurfaceFit {
+		bool computed = false;
+		bool planar = false;
+		Plane plane;
+		float thickness = 0.0f;
+	};
+	struct TrueReflectionMeshFit {
+		AABB aabb;
+		LocalVector<TrueReflectionSurfaceFit> surfaces;
+	};
+	mutable HashMap<RID, TrueReflectionMeshFit> true_reflection_mesh_fits;
+
+	// While set, _render_scene is drawing a mirrored view.
+	bool true_reflection_rendering = false;
+	// Instances told which reflection to sample, so it can be taken back.
+	LocalVector<Instance *> true_reflection_assigned;
+
+	void _true_reflection_update_instance(Instance *p_instance, const LocalVector<RID> &p_surface_materials) const;
+	TrueReflectionSurfaceFit _true_reflection_fit_surface(RID p_mesh, int p_surface) const;
+	void _true_reflection_free_targets(TrueReflectionViewport &p_viewport);
+	void _true_reflection_free_cube(TrueReflectionCube &p_cube);
+	void _true_reflection_configure_target(RID &r_render_target, Ref<RenderSceneBuffers> &r_buffers, const Size2i &p_size);
+	void _render_true_reflections(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_camera_attributes, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, Size2 p_viewport_size, RID p_shadow_atlas, float p_screen_mesh_lod_threshold, float p_window_output_max_value);
+	void _true_reflection_clear_assignments();
 
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, Ref<XRInterface> &p_xr_interface, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
@@ -1487,6 +1564,9 @@ public:
 	struct InterpolationData {
 		bool interpolation_enabled = false;
 	} _interpolation_data;
+
+	// Frees what has to go before the renderer's storage does.
+	virtual void finalize() override;
 
 	RendererSceneCull();
 	virtual ~RendererSceneCull();

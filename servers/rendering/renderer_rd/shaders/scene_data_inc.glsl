@@ -81,4 +81,8 @@ struct SceneData {
 	float IBL_exposure_normalization;
 	uint camera_visible_layers;
 	float pass_alpha_multiplier;
+
+	// Asosdot True Reflection: view space plane for gl_ClipDistance while a
+	// mirrored view renders; (0, 0, 0, 1) otherwise, which clips nothing.
+	vec4 true_reflection_clip_plane;
 };

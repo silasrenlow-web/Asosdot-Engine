@@ -3294,6 +3294,21 @@
 		<member name="rendering/reflections/specular_occlusion/enabled" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], reduces reflections based on ambient light.
 		</member>
+		<member name="rendering/reflections/true_reflection/curved_faces_per_frame" type="int" setter="" getter="" default="2">
+			How many of the six cubemap faces of each curved True Reflection (see [member BaseMaterial3D.true_reflection_enabled]) are rendered again every frame. [code]6[/code] keeps the reflection fully live; lower values spread the work over frames, so a fast moving reflection can lag by a few frames. An object getting its reflection for the first time renders all six.
+		</member>
+		<member name="rendering/reflections/true_reflection/curved_resolution" type="int" setter="" getter="" default="128">
+			The size in pixels of each cubemap face of a curved True Reflection. Small objects such as eyes look fine at low values.
+		</member>
+		<member name="rendering/reflections/true_reflection/max_curved_reflections" type="int" setter="" getter="" default="2">
+			The most curved objects with True Reflection that get a live cubemap at once (see [member BaseMaterial3D.true_reflection_enabled]). When more are on screen, the biggest win and the rest keep their usual reflections. [code]0[/code] turns curved True Reflections off.
+		</member>
+		<member name="rendering/reflections/true_reflection/max_reflections" type="int" setter="" getter="" default="2">
+			The most reflecting planes a camera renders flat True Reflections for (see [member BaseMaterial3D.true_reflection_enabled]). Each one renders the scene once more, so this bounds their cost; when more are on screen, the biggest win and the rest keep their usual reflections. [code]0[/code] turns flat True Reflections off.
+		</member>
+		<member name="rendering/reflections/true_reflection/resolution_scale" type="float" setter="" getter="" default="0.5">
+			The resolution of a flat True Reflection, as a fraction of the viewport's. Lower is cheaper and blurrier.
+		</member>
 		<member name="rendering/renderer/rendering_method" type="String" setter="" getter="" default="&quot;forward_plus&quot;">
 			Sets the renderer that will be used by the project. Options are:
 			[b]forward_plus[/b] (Forward+): High-end renderer designed for desktop devices. Has a higher base overhead, but scales well with complex scenes. Not suitable for older devices or mobile.

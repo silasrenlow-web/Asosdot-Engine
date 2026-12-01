@@ -135,6 +135,9 @@ protected:
 	RendererRD::GI gi;
 
 	virtual void _update_shader_quality_settings() {}
+
+	RID true_reflection_sources[MAX_TRUE_REFLECTIONS];
+	RID true_reflection_cube_sources[MAX_TRUE_REFLECTION_CUBES];
 	static bool _debug_draw_can_use_effects(RSE::ViewportDebugDraw p_debug_draw);
 
 private:
@@ -309,6 +312,15 @@ public:
 	_FORCE_INLINE_ uint64_t get_scene_pass() {
 		return scene_pass;
 	}
+
+	// Asosdot True Reflection. The mip chained image of each mirrored view is
+	// kept in that view's own render buffers; these are what the next main pass
+	// samples, RID() where a slot is unused.
+	virtual void true_reflection_finish(const Ref<RenderSceneBuffers> &p_reflection_buffers) override;
+	virtual void true_reflection_store_cube_face(const Ref<RenderSceneBuffers> &p_cube_buffers, uint32_t p_face) override;
+	virtual void true_reflection_set_sources(const Ref<RenderSceneBuffers> *p_planar_buffers, uint32_t p_planar_count, const Ref<RenderSceneBuffers> *p_cube_buffers, uint32_t p_cube_count) override;
+	RID true_reflection_get_source(uint32_t p_slot) const { return p_slot < (uint32_t)MAX_TRUE_REFLECTIONS ? true_reflection_sources[p_slot] : RID(); }
+	RID true_reflection_get_cube_source(uint32_t p_slot) const { return p_slot < (uint32_t)MAX_TRUE_REFLECTION_CUBES ? true_reflection_cube_sources[p_slot] : RID(); }
 
 	virtual void screen_space_roughness_limiter_set_active(bool p_enable, float p_amount, float p_limit) override;
 	virtual bool screen_space_roughness_limiter_is_active() const override;

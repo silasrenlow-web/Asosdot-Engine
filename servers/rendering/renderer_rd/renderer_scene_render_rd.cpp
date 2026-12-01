@@ -621,6 +621,122 @@ void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderData
 	RD::get_singleton()->draw_command_end_label();
 }
 
+// Asosdot True Reflection: where a mirrored view keeps its sampleable image.
+#define RB_SCOPE_TRUE_REFLECTION SNAME("true_reflection")
+#define RB_TRUE_REFLECTION_IMAGE SNAME("image")
+#define RB_TRUE_REFLECTION_CUBE SNAME("cube")
+
+void RendererSceneRenderRD::true_reflection_finish(const Ref<RenderSceneBuffers> &p_reflection_buffers) {
+	Ref<RenderSceneBuffersRD> rb = p_reflection_buffers;
+	ERR_FAIL_COND(rb.is_null());
+	if (!rb->has_internal_texture()) {
+		return;
+	}
+
+	// The internal texture is the lit scene before tonemapping, which is what
+	// the main pass wants: it composites the reflection as incoming light and
+	// tonemaps the whole frame once. A mip chain lets rough surfaces blur it.
+	const Size2i size = rb->get_internal_size();
+	const bool can_use_storage = _render_buffers_can_be_storage();
+	if (!rb->has_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE)) {
+		// Past seven levels the image is a handful of pixels, blurrier than any
+		// roughness needs, so stop there.
+		const uint32_t mipmaps = uint32_t(MIN(Image::get_image_required_mipmaps(size.x, size.y, Image::FORMAT_RGBAH), 7));
+		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		usage_bits |= can_use_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+		rb->create_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE, rb->get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, size, 1, mipmaps);
+	}
+
+	RD::get_singleton()->draw_command_begin_label("True Reflection Mipmaps");
+
+	const int mipmaps = int(rb->get_texture_format(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE).mipmaps);
+	RID dest = rb->get_texture_slice(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE, 0, 0);
+	if (can_use_storage) {
+		copy_effects->copy_to_rect(rb->get_internal_texture(0), dest, Rect2i(0, 0, size.x, size.y));
+	} else {
+		copy_effects->copy_to_fb_rect(rb->get_internal_texture(0), FramebufferCacheRD::get_singleton()->get_cache(dest), Rect2i(0, 0, size.x, size.y));
+	}
+	for (int i = 1; i < mipmaps; i++) {
+		const RID source = dest;
+		dest = rb->get_texture_slice(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE, 0, i);
+		const Size2i mip_size = rb->get_texture_slice_size(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE, i);
+		if (can_use_storage) {
+			copy_effects->make_mipmap(source, dest, mip_size);
+		} else {
+			copy_effects->make_mipmap_raster(source, dest, mip_size);
+		}
+	}
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RendererSceneRenderRD::true_reflection_store_cube_face(const Ref<RenderSceneBuffers> &p_cube_buffers, uint32_t p_face) {
+	Ref<RenderSceneBuffersRD> rb = p_cube_buffers;
+	ERR_FAIL_COND(rb.is_null());
+	ERR_FAIL_UNSIGNED_INDEX(p_face, 6u);
+	if (!rb->has_internal_texture()) {
+		return;
+	}
+
+	// Six faces as the layers of a 2D array, not a cube texture: the shader picks
+	// the face and its UV itself, with exactly the face cameras the culler used,
+	// so no cube map orientation convention has to be matched. Each face keeps
+	// its own mip chain for rough surfaces.
+	const Size2i size = rb->get_internal_size();
+	const bool can_use_storage = _render_buffers_can_be_storage();
+	if (!rb->has_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE)) {
+		const uint32_t mipmaps = uint32_t(MIN(Image::get_image_required_mipmaps(size.x, size.y, Image::FORMAT_RGBAH), 7));
+		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		usage_bits |= can_use_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+		rb->create_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE, rb->get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, size, 6, mipmaps);
+	}
+
+	RD::get_singleton()->draw_command_begin_label("True Reflection Cube Face");
+
+	const int mipmaps = int(rb->get_texture_format(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE).mipmaps);
+	RID dest = rb->get_texture_slice(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE, p_face, 0);
+	if (can_use_storage) {
+		copy_effects->copy_to_rect(rb->get_internal_texture(0), dest, Rect2i(0, 0, size.x, size.y));
+	} else {
+		copy_effects->copy_to_fb_rect(rb->get_internal_texture(0), FramebufferCacheRD::get_singleton()->get_cache(dest), Rect2i(0, 0, size.x, size.y));
+	}
+	for (int i = 1; i < mipmaps; i++) {
+		const RID source = dest;
+		dest = rb->get_texture_slice(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE, p_face, i);
+		const Size2i mip_size = rb->get_texture_slice_size(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE, i);
+		if (can_use_storage) {
+			copy_effects->make_mipmap(source, dest, mip_size);
+		} else {
+			copy_effects->make_mipmap_raster(source, dest, mip_size);
+		}
+	}
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RendererSceneRenderRD::true_reflection_set_sources(const Ref<RenderSceneBuffers> *p_planar_buffers, uint32_t p_planar_count, const Ref<RenderSceneBuffers> *p_cube_buffers, uint32_t p_cube_count) {
+	for (uint32_t i = 0; i < (uint32_t)MAX_TRUE_REFLECTIONS; i++) {
+		true_reflection_sources[i] = RID();
+		if (i >= p_planar_count) {
+			continue;
+		}
+		Ref<RenderSceneBuffersRD> rb = p_planar_buffers[i];
+		if (rb.is_valid() && rb->has_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE)) {
+			true_reflection_sources[i] = rb->get_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_IMAGE);
+		}
+	}
+	for (uint32_t i = 0; i < (uint32_t)MAX_TRUE_REFLECTION_CUBES; i++) {
+		true_reflection_cube_sources[i] = RID();
+		if (i >= p_cube_count) {
+			continue;
+		}
+		Ref<RenderSceneBuffersRD> rb = p_cube_buffers[i];
+		if (rb.is_valid() && rb->has_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE)) {
+			true_reflection_cube_sources[i] = rb->get_texture(RB_SCOPE_TRUE_REFLECTION, RB_TRUE_REFLECTION_CUBE);
+		}
+	}
+}
+
 void RendererSceneRenderRD::_render_buffers_ensure_depth_texture(const RenderDataRD *p_render_data) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_COND(rb.is_null());
@@ -1708,6 +1824,9 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		scene_data.taa_frame_count = p_camera_data->taa_frame_count;
 		scene_data.main_cam_transform = p_camera_data->main_transform;
 		scene_data.flip_y = !p_reflection_probe.is_valid();
+		scene_data.true_reflection_clip = p_camera_data->true_reflection_pass;
+		scene_data.true_reflection_clip_plane = p_camera_data->true_reflection_clip_plane;
+		scene_data.true_reflection_clip_offset = p_camera_data->true_reflection_clip_offset;
 
 		scene_data.view_count = p_camera_data->view_count;
 		for (uint32_t v = 0; v < p_camera_data->view_count; v++) {

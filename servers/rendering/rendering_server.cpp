@@ -3289,6 +3289,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_flag", "instance", "flag", "enabled"), &RenderingServer::instance_geometry_set_flag);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_cast_shadows_setting", "instance", "shadow_casting_setting"), &RenderingServer::instance_geometry_set_cast_shadows_setting);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_true_reflection_visibility", "instance", "visibility"), &RenderingServer::instance_geometry_set_true_reflection_visibility);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_material_override", "instance", "material"), &RenderingServer::instance_geometry_set_material_override);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_material_overlay", "instance", "material"), &RenderingServer::instance_geometry_set_material_overlay);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_visibility_range", "instance", "min", "max", "min_margin", "max_margin", "fade_mode"), &RenderingServer::instance_geometry_set_visibility_range);
@@ -3333,6 +3334,10 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_ON);
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_DOUBLE_SIDED);
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
+
+	BIND_ENUM_CONSTANT(RSE::TRUE_REFLECTION_VISIBILITY_VISIBLE);
+	BIND_ENUM_CONSTANT(RSE::TRUE_REFLECTION_VISIBILITY_HIDDEN);
+	BIND_ENUM_CONSTANT(RSE::TRUE_REFLECTION_VISIBILITY_ONLY);
 
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_SELF);
@@ -3758,6 +3763,13 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/sky_reflections/ggx_samples.mobile", PROPERTY_HINT_RANGE, "0,128,1"), 16);
 	GLOBAL_DEF("rendering/reflections/sky_reflections/fast_filter_high_quality", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size", PROPERTY_HINT_RANGE, "4,4096,1"), 256);
+	// Asosdot True Reflection: each reflecting plane on screen renders the scene once more.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/true_reflection/max_reflections", PROPERTY_HINT_RANGE, "0,4,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/reflections/true_reflection/resolution_scale", PROPERTY_HINT_RANGE, "0.1,1.0,0.05"), 0.5);
+	// Curved surfaces capture a cubemap from their centre: six renders per refresh.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/true_reflection/max_curved_reflections", PROPERTY_HINT_RANGE, "0,4,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/true_reflection/curved_resolution", PROPERTY_HINT_RANGE, "16,1024,1,suffix:px"), 128);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/true_reflection/curved_faces_per_frame", PROPERTY_HINT_RANGE, "1,6,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size.mobile", PROPERTY_HINT_RANGE, "4,2048,1"), 128);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_count", PROPERTY_HINT_RANGE, "1,256,1"), 64);
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);

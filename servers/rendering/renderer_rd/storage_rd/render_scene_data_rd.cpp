@@ -129,6 +129,21 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.camera_visible_layers = camera_visible_layers;
 	ubo.pass_alpha_multiplier = p_opaque_render_buffers && p_apply_alpha_multiplier ? 0.0f : 1.0f;
 
+	if (true_reflection_clip) {
+		// The shaders test the view space vertex, so move the plane there. Its d
+		// is pushed out by the offset so the mirror's own surface is clipped too.
+		const Plane view_plane = cam_transform.affine_inverse().xform(true_reflection_clip_plane);
+		ubo.true_reflection_clip_plane[0] = view_plane.normal.x;
+		ubo.true_reflection_clip_plane[1] = view_plane.normal.y;
+		ubo.true_reflection_clip_plane[2] = view_plane.normal.z;
+		ubo.true_reflection_clip_plane[3] = -(view_plane.d + true_reflection_clip_offset);
+	} else {
+		ubo.true_reflection_clip_plane[0] = 0.0f;
+		ubo.true_reflection_clip_plane[1] = 0.0f;
+		ubo.true_reflection_clip_plane[2] = 0.0f;
+		ubo.true_reflection_clip_plane[3] = 1.0f;
+	}
+
 	ubo.viewport_size[0] = p_viewport_size.x;
 	ubo.viewport_size[1] = p_viewport_size.y;
 

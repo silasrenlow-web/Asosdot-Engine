@@ -833,6 +833,13 @@ enum ShadowCastingSetting {
 	SHADOW_CASTING_SETTING_SHADOWS_ONLY,
 };
 
+// Asosdot: whether an object shows up in planar True Reflections.
+enum TrueReflectionVisibility {
+	TRUE_REFLECTION_VISIBILITY_VISIBLE, // Seen directly and in reflections.
+	TRUE_REFLECTION_VISIBILITY_HIDDEN, // Seen directly, never in reflections.
+	TRUE_REFLECTION_VISIBILITY_ONLY, // Only seen in reflections (a first person body in a mirror).
+};
+
 enum VisibilityRangeFadeMode {
 	VISIBILITY_RANGE_FADE_DISABLED,
 	VISIBILITY_RANGE_FADE_SELF,

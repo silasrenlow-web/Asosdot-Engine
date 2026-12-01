@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_map.h"
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -203,6 +204,10 @@ private:
 
 	mutable RID_Owner<Environment, true> environment_owner;
 
+	// Asosdot: a lighter twin of each environment that True Reflections are
+	// rendered with, keyed by the environment it copies.
+	HashMap<RID, RID> true_reflection_copies;
+
 public:
 	static RendererEnvironmentStorage *get_singleton() { return singleton; }
 
@@ -213,6 +218,13 @@ public:
 	RID environment_allocate();
 	void environment_initialize(RID p_rid);
 	void environment_free(RID p_rid);
+
+	// Asosdot: the environment a True Reflection is rendered with. It matches
+	// p_env except that the screen space and per-view effects (SSR, SSAO, SSIL,
+	// SDFGI, Asos Lighting, volumetric fog and glow) are off: each of them would
+	// need its own buffers for the mirrored view, and glow is applied to the
+	// final image anyway. Refreshed from p_env on every call.
+	RID environment_get_true_reflection_copy(RID p_env);
 
 	bool is_environment(RID p_environment) const {
 		return environment_owner.owns(p_environment);

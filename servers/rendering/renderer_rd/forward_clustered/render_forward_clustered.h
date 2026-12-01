@@ -171,6 +171,12 @@ public:
 private:
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
+public:
+	// Asosdot True Reflection: the scene shader samples the mirrored views.
+	virtual bool true_reflection_is_supported() const override { return true; }
+
+protected:
+
 	RID render_base_uniform_set;
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
