@@ -38,6 +38,7 @@
 #include "servers/rendering/storage/material_storage.h"
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/particles_storage.h"
+#include "servers/rendering/storage/rain_storage.h"
 #include "servers/rendering/storage/texture_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
@@ -61,6 +62,7 @@ public:
 	static inline RendererFog *fog = nullptr;
 	static inline RendererCameraAttributes *camera_attributes = nullptr;
 	static inline RendererLensFlare *lens_flare = nullptr;
+	static inline RendererRain *rain = nullptr;
 	static inline RendererCanvasRender *canvas_render = nullptr;
 	static inline RendererCompositor *rasterizer = nullptr;
 

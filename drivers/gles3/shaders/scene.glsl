@@ -2299,6 +2299,7 @@ void main() {
 		model_normal_matrix = mat3(model_matrix);
 	}
 
+	float rain_porosity = -1.0; // Asosdot rain: written by materials, unused here.
 	{
 #CODE : FRAGMENT
 	}

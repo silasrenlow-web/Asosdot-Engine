@@ -505,6 +505,12 @@ void RendererSceneCull::scenario_set_compositor(RID p_scenario, RID p_compositor
 	scenario->compositor = p_compositor;
 }
 
+void RendererSceneCull::scenario_set_rain(RID p_scenario, RID p_rain) {
+	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	ERR_FAIL_NULL(scenario);
+	scenario->rain = p_rain;
+}
+
 void RendererSceneCull::scenario_set_fallback_environment(RID p_scenario, RID p_environment) {
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
@@ -807,6 +813,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_use_lightmap(RID(), instance->lightmap_uv_scale, instance->lightmap_slice_index);
 				geom->geometry_instance->set_instance_shader_uniforms_offset(instance->instance_uniforms.location());
 				geom->geometry_instance->set_cast_double_sided_shadows(instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_DOUBLE_SIDED);
+				geom->geometry_instance->set_rain_disabled(instance->rain_disabled);
 				if (instance->lightmap_sh.size() == 9) {
 					geom->geometry_instance->set_lightmap_capture(instance->lightmap_sh.ptr());
 				}
@@ -1539,6 +1546,14 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 				} else {
 					idata.flags &= ~InstanceData::FLAG_IGNORE_OCCLUSION_CULLING;
 				}
+			}
+		} break;
+		case RSE::INSTANCE_FLAG_RAIN_DISABLED: {
+			instance->rain_disabled = p_enabled;
+			if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+				InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+				ERR_FAIL_NULL(geom->geometry_instance);
+				geom->geometry_instance->set_rain_disabled(p_enabled);
 			}
 		} break;
 		default: {
@@ -4115,6 +4130,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
+	scene_render->set_render_rain(scenario->rain);
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
 	if (p_viewport.is_valid() && !true_reflection_rendering) {
@@ -4182,6 +4198,7 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 	RendererSceneRender::CameraData camera_data;
 	camera_data.set_camera(Transform3D(), Projection(), true, false);
 
+	scene_render->set_render_rain(scenario->rain);
 	scene_render->render_scene(p_render_buffers, &camera_data, &camera_data, PagedArray<RenderGeometryInstance *>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), environment, RID(), compositor, p_shadow_atlas, RID(), scenario->reflection_atlas, RID(), 0, 0, nullptr, 0, nullptr, 0, p_window_output_max_value, nullptr);
 #endif
 }
@@ -4882,6 +4899,13 @@ bool RendererSceneCull::free(RID p_rid) {
 
 	if (RSG::lens_flare->owns_lens_flare(p_rid)) {
 		RSG::lens_flare->lens_flare_free(p_rid);
+		return true;
+	}
+
+	if (RSG::rain->owns_rain(p_rid)) {
+		// Scenarios still pointing at it read nothing: the renderer looks the
+		// RID up every frame and a freed one comes back null.
+		RSG::rain->rain_free(p_rid);
 		return true;
 	}
 

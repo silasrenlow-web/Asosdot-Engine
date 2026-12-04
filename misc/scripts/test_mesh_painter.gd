@@ -408,31 +408,31 @@ func _init() -> void:
 	check(commit_ms < 2000, "commit is quick (%d ms)" % commit_ms)
 
 	# Layers: compositing.
-	var grey := white_image(8)
-	grey.fill(Color(0.5, 0.5, 0.5, 1))
+	var gray := white_image(8)
+	gray.fill(Color(0.5, 0.5, 0.5, 1))
 	var top_img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	top_img.fill(Color(0, 0, 0, 0))
 	top_img.set_pixel(1, 1, Color(1, 0, 0, 1))
 	top_img.set_pixel(2, 2, Color(1, 0, 0, 0.5))
 	var layer_d := {"image": top_img, "visible": true, "opacity": 1.0, "blend": MeshPainter.LAYER_NORMAL}
-	var flat := MeshPainter.composite_layers(grey, [layer_d])
+	var flat := MeshPainter.composite_layers(gray, [layer_d])
 	check(flat.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0, 1)), "an opaque layer pixel covers the background")
-	check(flat.get_pixel(0, 0).is_equal_approx(grey.get_pixel(0, 0)), "transparent layer pixels show the background")
+	check(flat.get_pixel(0, 0).is_equal_approx(gray.get_pixel(0, 0)), "transparent layer pixels show the background")
 	var half := flat.get_pixel(2, 2)
 	check(absf(half.r - 0.75) < 0.01 and absf(half.g - 0.25) < 0.01, "a half transparent pixel mixes with the background")
 	layer_d["visible"] = false
-	check(MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1).is_equal_approx(grey.get_pixel(0, 0)), "a hidden layer does not show")
+	check(MeshPainter.composite_layers(gray, [layer_d]).get_pixel(1, 1).is_equal_approx(gray.get_pixel(0, 0)), "a hidden layer does not show")
 	layer_d["visible"] = true
 	layer_d["opacity"] = 0.5
-	check(absf(MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1).r - 0.75) < 0.01, "layer opacity scales it")
+	check(absf(MeshPainter.composite_layers(gray, [layer_d]).get_pixel(1, 1).r - 0.75) < 0.01, "layer opacity scales it")
 	layer_d["opacity"] = 1.0
 	layer_d["blend"] = MeshPainter.LAYER_MULTIPLY
-	var mult := MeshPainter.composite_layers(grey, [layer_d]).get_pixel(1, 1)
+	var mult := MeshPainter.composite_layers(gray, [layer_d]).get_pixel(1, 1)
 	check(absf(mult.r - 0.5) < 0.01 and mult.g < 0.01, "multiply blend (%s)" % str(mult))
 	layer_d["blend"] = MeshPainter.LAYER_NORMAL
 	var into := white_image(8)
 	into.fill(Color.BLUE)
-	MeshPainter.composite_layers(grey, [layer_d], Rect2i(0, 0, 2, 2), into)
+	MeshPainter.composite_layers(gray, [layer_d], Rect2i(0, 0, 2, 2), into)
 	check(into.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0, 1)) and into.get_pixel(5, 5).is_equal_approx(Color.BLUE), "compositing a region leaves the rest of the destination")
 	var see_through := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	see_through.fill(Color(0, 0, 0, 0))

@@ -1265,6 +1265,7 @@ void main() {
 #endif
 #endif
 
+	float rain_porosity = -1.0; // Asosdot rain: written by materials, unused here.
 	{
 #CODE : FRAGMENT
 	}

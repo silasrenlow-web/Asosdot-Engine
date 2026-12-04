@@ -1080,6 +1080,11 @@ layout(location = 2) out vec2 motion_vector;
 
 #include "../scene_forward_aa_inc.glsl"
 
+#if !defined(MODE_RENDER_SDF)
+// Asosdot rain: wet surfaces (needs the rain textures of the render pass set).
+#include "../scene_forward_rain_inc.glsl"
+#endif
+
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
 // Default to SPECULAR_SCHLICK_GGX.
@@ -1352,6 +1357,36 @@ void fragment_shader(in SceneData scene_data) {
 #else // !POINT_SIZE_USED
 	vec2 point_coord = vec2(0.5);
 #endif
+#endif
+
+	// Asosdot rain: what a material can read (RAIN_INTENSITY, RAIN_WETNESS: how
+	// hard it rains on, and how wet, this very point is) and write
+	// (RAIN_POROSITY: how much it darkens when wet, negative = automatic).
+	float rain_porosity = -1.0;
+	float rain_intensity = 0.0;
+	float rain_wetness = 0.0;
+#if defined(RAIN_INPUT_USED) && !defined(MODE_RENDER_SDF)
+	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_RAIN)) {
+		vec3 rain_input_world = (inv_view_matrix * vec4(vertex, 1.0)).xyz;
+#ifdef NORMAL_USED
+		vec3 rain_input_normal = normalize(mat3(inv_view_matrix) * normal_highp);
+#else
+		vec3 rain_input_normal = vec3(0.0, 1.0, 0.0);
+#endif
+#ifdef RAIN_GLASS
+		// A window is set into a wall: look past the wall's depth.
+		const float rain_input_step = 0.4;
+#else
+		const float rain_input_step = 0.12;
+#endif
+		float rain_input_exposure = rain_exposure(rain_input_world, rain_input_normal, scene_data.rain_occlusion_origin, scene_data.rain_occlusion_extents, scene_data.rain_wind.xyz, rain_input_step);
+#ifdef RAIN_GLASS
+		// A window is wet on its outer side; seen from inside, that is still in view.
+		rain_input_exposure = max(rain_input_exposure, rain_exposure(rain_input_world, -rain_input_normal, scene_data.rain_occlusion_origin, scene_data.rain_occlusion_extents, scene_data.rain_wind.xyz, rain_input_step));
+#endif
+		rain_intensity = scene_data.rain_state.x * rain_input_exposure;
+		rain_wetness = scene_data.rain_state.y * rain_input_exposure;
+	}
 #endif
 
 	{
@@ -1668,6 +1703,31 @@ void fragment_shader(in SceneData scene_data) {
 	//pack albedo until needed again, saves 2 VGPRs in the meantime
 
 #endif //not render depth
+
+	/////////////////////// RAIN (Asosdot) //////////////////////////////
+	// After decals, so they get wet too. Also in the normal-roughness prepass,
+	// so screen space reflections see the puddles. Transparent (alpha blended)
+	// and unshaded materials, the glass mode (which does its own thing),
+	// materials with rain_disabled and dry instances (32 in the padding) are
+	// left as they are.
+#if !defined(MODE_RENDER_SDF) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_UNSHADED) && defined(NORMAL_USED) && !defined(RAIN_DISABLED) && !defined(RAIN_GLASS) && !defined(RAIN_TRANSPARENT) && (!defined(MODE_RENDER_DEPTH) || defined(MODE_RENDER_NORMAL_ROUGHNESS))
+	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_RAIN) && instances.data[instance_index].compressed_aabb_size_pad.w < 31.5) {
+		vec3 rain_world = (inv_view_matrix * vec4(vertex, 1.0)).xyz;
+		vec2 rain_footprint_xz = fwidth(rain_world.xz);
+		float rain_footprint = max(rain_footprint_xz.x, rain_footprint_xz.y);
+		mat3 rain_to_world = mat3(inv_view_matrix);
+		vec3 rain_geo_world = normalize(rain_to_world * geo_normal);
+		vec3 rain_normal_world = normalize(rain_to_world * normal);
+		float rain_surface_exposure = rain_exposure(rain_world, rain_geo_world, scene_data.rain_occlusion_origin, scene_data.rain_occlusion_extents, scene_data.rain_wind.xyz, 0.12);
+		if (rain_surface_exposure > 0.001) {
+			rain_wet_surface(rain_world, rain_geo_world, rain_normal_world, albedo, roughness, metallic, rain_porosity, rain_surface_exposure, scene_data.time,
+					scene_data.rain_state, scene_data.rain_surface, scene_data.rain_wind, scene_data.rain_ripple, scene_data.rain_occlusion_extents.w, rain_footprint);
+			// Back to view space (rotation only, so the transpose inverts it).
+			normal = normalize(transpose(rain_to_world) * rain_normal_world);
+		}
+	}
+#endif
+
 	/////////////////////// LIGHTING //////////////////////////////
 
 #ifdef NORMAL_USED
@@ -2276,7 +2336,7 @@ void fragment_shader(in SceneData scene_data) {
 		// dark rooms by the ambient light, which would darken a mirror whose
 		// reflection already carries its own shadows.
 		{
-			uint true_reflection_slot = uint(instances.data[instance_index].compressed_aabb_size_pad.w + 0.5);
+			uint true_reflection_slot = uint(instances.data[instance_index].compressed_aabb_size_pad.w + 0.5) & 31u; // 32 = dry in the rain.
 #ifdef NORMAL_USED
 			if (true_reflection_slot > 4u) {
 				// A curved surface: look the reflection up in the cubemap captured

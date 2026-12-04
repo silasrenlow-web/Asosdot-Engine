@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/version.h"
 #include "scene/main/scene_tree.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -609,6 +610,12 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->heightmap_texture_channel = "heightmap_texture_channel";
 	shader_names->refraction_texture_channel = "refraction_texture_channel";
 
+	shader_names->rain_porosity = "rain_porosity";
+	shader_names->rain_drop_size = "rain_drop_size";
+	shader_names->rain_drop_amount = "rain_drop_amount";
+	shader_names->rain_drop_refraction = "rain_drop_refraction";
+	shader_names->texture_rain_drops = "texture_rain_drops";
+
 	shader_names->transmittance_color = "transmittance_color";
 	shader_names->transmittance_depth = "transmittance_depth";
 	shader_names->transmittance_boost = "transmittance_boost";
@@ -646,6 +653,7 @@ HashMap<uint64_t, Ref<StandardMaterial3D>> BaseMaterial3D::materials_for_2d;
 
 void BaseMaterial3D::finish_shaders() {
 	materials_for_2d.clear();
+	rain_drops_texture.unref();
 
 	dirty_materials.clear();
 
@@ -869,6 +877,11 @@ void BaseMaterial3D::_update_shader() {
 	if (features[FEATURE_TRUE_REFLECTION]) {
 		code += ", true_reflection";
 	}
+	if (rain_mode == RAIN_MODE_DISABLED) {
+		code += ", rain_disabled";
+	} else if (rain_mode == RAIN_MODE_GLASS) {
+		code += ", rain_glass";
+	}
 	if (transparency == TRANSPARENCY_ALPHA_DEPTH_PRE_PASS) {
 		code += ", depth_prepass_alpha";
 	}
@@ -1055,6 +1068,22 @@ uniform vec4 refraction_texture_channel;
 
 	if (features[FEATURE_REFRACTION]) {
 		code += "uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;\n";
+	}
+
+	// Asosdot rain.
+	if (rain_mode == RAIN_MODE_SURFACE) {
+		code += "uniform float rain_porosity : hint_range(-1.0, 1.0, 0.01);\n";
+	} else if (rain_mode == RAIN_MODE_GLASS) {
+		code += R"(
+// Rain on glass (Asosdot): RG = slope of a drop, B = how thick it is, A = when it appears (0..1).
+uniform sampler2D texture_rain_drops : hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform float rain_drop_size : hint_range(0.1, 4.0, 0.01);
+uniform float rain_drop_amount : hint_range(0.0, 2.0, 0.01);
+uniform float rain_drop_refraction : hint_range(0.0, 4.0, 0.01);
+)";
+		if (!features[FEATURE_REFRACTION] && transparency != TRANSPARENCY_DISABLED) {
+			code += "uniform sampler2D rain_screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;\n";
+		}
 	}
 
 	if (features[FEATURE_REFRACTION] || proximity_fade_enabled) {
@@ -1768,6 +1797,72 @@ void fragment() {)";
 		}
 	}
 
+	if (rain_mode == RAIN_MODE_SURFACE) {
+		code += "	RAIN_POROSITY = rain_porosity;\n";
+	} else if (rain_mode == RAIN_MODE_GLASS) {
+		code += R"(
+	// Rain on glass (Asosdot): drops sit on the glass and grow in number as it
+	// gets wetter; while it rains, heavier drops run down and wipe a trail.
+	{
+		vec3 rg_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		vec3 rg_p = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		// The glass plane: across is level, down follows gravity on the glass.
+		vec3 rg_across = cross(vec3(0.0, 1.0, 0.0), rg_n);
+		rg_across = length(rg_across) < 0.05 ? vec3(1.0, 0.0, 0.0) : normalize(rg_across);
+		vec3 rg_down = normalize(cross(rg_n, rg_across));
+		rg_down = rg_down.y > 0.0 ? -rg_down : rg_down;
+		float rg_steep = clamp(-rg_down.y, 0.0, 1.0); // 0 on a skylight, 1 on a window.
+		vec2 rg_uv = vec2(dot(rg_p, rg_across), -dot(rg_p, rg_down)) / (0.35 * rain_drop_size);
+
+		// Drops that sit.
+		vec4 rg_drop = texture(texture_rain_drops, rg_uv);
+		float rg_sitting = smoothstep(rg_drop.a, rg_drop.a + 0.04, RAIN_WETNESS * rain_drop_amount) * rg_drop.b;
+		vec2 rg_slope = (rg_drop.rg * 2.0 - 1.0) * rg_sitting;
+		float rg_mask = rg_sitting;
+
+		// Drops that run (on steep glass only).
+		vec2 rg_cell = rg_uv * vec2(3.0, 1.0);
+		float rg_column = floor(rg_cell.x);
+		float rg_random = fract(sin(rg_column * 78.233 + 1.7) * 43758.5453);
+		if (rg_random < RAIN_INTENSITY * 0.7 * rain_drop_amount * rg_steep) {
+			float rg_speed = mix(0.12, 0.45, fract(rg_random * 13.7));
+			float rg_y = rg_cell.y * 0.35 + TIME * rg_speed + rg_random * 7.0;
+			float rg_cycle = fract(rg_y);
+			float rg_wobble = sin(rg_cell.y * 2.7 + rg_random * 30.0) * 0.12;
+			vec2 rg_local = vec2(fract(rg_cell.x) - 0.5 - rg_wobble, (rg_cycle - 0.85) * 2.857);
+			// Head: a drop a little taller than wide; trail: a thin wet line above it.
+			float rg_head = smoothstep(0.17, 0.05, length(rg_local * vec2(1.0, 0.75)));
+			float rg_trail = smoothstep(0.05, 0.0, abs(rg_local.x)) * step(0.0, -rg_local.y) * smoothstep(-2.4, 0.0, rg_local.y);
+			// The trail wipes away the drops that were sitting there.
+			rg_mask *= 1.0 - rg_trail * 0.9;
+			rg_slope *= 1.0 - rg_trail * 0.9;
+			rg_slope += normalize(rg_local + vec2(0.0001)) * rg_head * 0.8;
+			rg_mask = max(rg_mask, max(rg_head, rg_trail * 0.35));
+		}
+
+		vec3 rg_tilt = (rg_across * rg_slope.x - rg_down * rg_slope.y);
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(rg_tilt, 0.0)).xyz * 0.6);
+		ROUGHNESS = mix(ROUGHNESS, 0.02, clamp(rg_mask, 0.0, 1.0));
+)";
+		if (!features[FEATURE_REFRACTION] && transparency != TRANSPARENCY_DISABLED) {
+			// A drop is a little lens: it shows what is behind the glass, bent.
+			code += R"(
+		// A drop is a fish-eye: it shows a small, flipped view of what is above
+		// and behind it (mostly the bright sky), so it reads lighter than the
+		// glass around it, with a darker rim where the view bends away.
+		vec2 rg_screen_offset = (VIEW_MATRIX * vec4(rg_tilt, 0.0)).xy * 0.12 * rain_drop_refraction;
+		vec2 rg_lens_uv = SCREEN_UV - rg_screen_offset - vec2(0.0, 0.04 * rain_drop_refraction * rg_mask);
+		vec3 rg_behind = textureLod(rain_screen_texture, clamp(rg_lens_uv, vec2(0.001), vec2(0.999)), 0.5).rgb;
+		float rg_lens = clamp(rg_mask * 0.85, 0.0, 1.0);
+		float rg_rim = smoothstep(0.35, 0.9, length(rg_slope));
+		EMISSION += rg_behind * rg_lens * mix(1.35, 0.55, rg_rim) * EXPOSURE;
+		ALBEDO *= 1.0 - rg_lens * 0.7;
+		albedo_tex.a = mix(albedo_tex.a, 1.0, rg_lens);
+)";
+		}
+		code += "	}\n";
+	}
+
 	if (features[FEATURE_REFRACTION]) {
 		if (features[FEATURE_NORMAL_MAPPING]) {
 			code += R"(
@@ -2317,6 +2412,134 @@ float BaseMaterial3D::get_refraction() const {
 	return refraction;
 }
 
+// Asosdot rain: the drops on glass, made once. 512 x 512, tiles: RG the slope
+// of the drop at that point (a lens: pointing out from its centre), B how thick
+// the water is, A when the drop appears as the glass gets wetter (small, many
+// drops first, the big ones last).
+Ref<Texture2D> BaseMaterial3D::rain_drops_texture;
+
+Ref<Texture2D> BaseMaterial3D::_get_rain_drops_texture() {
+	// Materials load on worker threads too.
+	MutexLock lock(shader_map_mutex);
+	if (rain_drops_texture.is_valid()) {
+		return rain_drops_texture;
+	}
+	const int size = 512;
+	Vector<uint8_t> data;
+	data.resize(size * size * 4);
+	uint8_t *w = data.ptrw();
+	for (int i = 0; i < size * size; i++) {
+		w[i * 4 + 0] = 128;
+		w[i * 4 + 1] = 128;
+		w[i * 4 + 2] = 0;
+		w[i * 4 + 3] = 255;
+	}
+	// A fixed seed: every run and every machine get the same glass.
+	uint32_t seed = 0x5eed4a1u;
+	auto rnd = [&seed]() {
+		seed = seed * 1664525u + 1013904223u;
+		return float(seed >> 8) / float(1 << 24);
+	};
+	// Mist first, then drops, then a few big ones. Later drops replace what is
+	// under them, like water gathering.
+	const int counts[3] = { 2200, 520, 60 };
+	const float radius_min[3] = { 1.2f, 3.0f, 7.0f };
+	const float radius_max[3] = { 2.6f, 7.0f, 13.0f };
+	const float appear_min[3] = { 0.0f, 0.15f, 0.55f };
+	const float appear_max[3] = { 0.5f, 0.8f, 0.95f };
+	for (int kind = 0; kind < 3; kind++) {
+		for (int d = 0; d < counts[kind]; d++) {
+			const float cx = rnd() * size;
+			const float cy = rnd() * size;
+			const float r = Math::lerp(radius_min[kind], radius_max[kind], rnd() * rnd());
+			// Drops on a window sag: a little taller than wide, heavier at the bottom.
+			const float ry = r * Math::lerp(1.0f, 1.25f, rnd());
+			const float appear = Math::lerp(appear_min[kind], appear_max[kind], rnd());
+			const int x0 = int(Math::floor(cx - r - 1)), x1 = int(Math::ceil(cx + r + 1));
+			const int y0 = int(Math::floor(cy - ry - 1)), y1 = int(Math::ceil(cy + ry + 1));
+			for (int y = y0; y <= y1; y++) {
+				for (int x = x0; x <= x1; x++) {
+					const float dx = (x + 0.5f - cx) / r;
+					float dy = (y + 0.5f - cy) / ry;
+					dy -= 0.15f * (1.0f - dx * dx); // Flatter top.
+					const float d2 = dx * dx + dy * dy;
+					if (d2 >= 1.0f) {
+						continue;
+					}
+					const float h = Math::sqrt(1.0f - d2); // A spherical cap.
+					const int px = ((x % size) + size) % size;
+					const int py = ((y % size) + size) % size;
+					uint8_t *p = &w[(py * size + px) * 4];
+					// Slope of the cap: steep at the rim, flat in the middle.
+					const float sx = CLAMP(dx / MAX(h, 0.2f), -1.0f, 1.0f) * 0.5f;
+					const float sy = CLAMP(dy / MAX(h, 0.2f), -1.0f, 1.0f) * 0.5f;
+					p[0] = uint8_t(CLAMP(int((sx * 0.5f + 0.5f) * 255.0f), 0, 255));
+					p[1] = uint8_t(CLAMP(int((sy * 0.5f + 0.5f) * 255.0f), 0, 255));
+					p[2] = uint8_t(CLAMP(int(Math::sqrt(h) * 255.0f), 0, 255));
+					p[3] = uint8_t(CLAMP(int(appear * 255.0f), 0, 255));
+				}
+			}
+		}
+	}
+	Ref<Image> image = Image::create_from_data(size, size, false, Image::FORMAT_RGBA8, data);
+	image->generate_mipmaps();
+	rain_drops_texture = ImageTexture::create_from_image(image);
+	return rain_drops_texture;
+}
+
+void BaseMaterial3D::set_rain_mode(RainMode p_mode) {
+	ERR_FAIL_INDEX(p_mode, RAIN_MODE_MAX);
+	if (rain_mode == p_mode) {
+		return;
+	}
+	rain_mode = p_mode;
+	if (rain_mode == RAIN_MODE_GLASS) {
+		_material_set_param(shader_names->texture_rain_drops, _get_rain_drops_texture()->get_rid());
+	}
+	_queue_shader_change();
+	notify_property_list_changed();
+}
+
+BaseMaterial3D::RainMode BaseMaterial3D::get_rain_mode() const {
+	return rain_mode;
+}
+
+void BaseMaterial3D::set_rain_porosity(float p_porosity) {
+	rain_porosity = p_porosity;
+	_material_set_param(shader_names->rain_porosity, rain_porosity);
+}
+
+float BaseMaterial3D::get_rain_porosity() const {
+	return rain_porosity;
+}
+
+void BaseMaterial3D::set_rain_drop_size(float p_size) {
+	rain_drop_size = p_size;
+	_material_set_param(shader_names->rain_drop_size, rain_drop_size);
+}
+
+float BaseMaterial3D::get_rain_drop_size() const {
+	return rain_drop_size;
+}
+
+void BaseMaterial3D::set_rain_drop_amount(float p_amount) {
+	rain_drop_amount = p_amount;
+	_material_set_param(shader_names->rain_drop_amount, rain_drop_amount);
+}
+
+float BaseMaterial3D::get_rain_drop_amount() const {
+	return rain_drop_amount;
+}
+
+void BaseMaterial3D::set_rain_drop_refraction(float p_refraction) {
+	rain_drop_refraction = p_refraction;
+	_material_set_param(shader_names->rain_drop_refraction, rain_drop_refraction);
+}
+
+float BaseMaterial3D::get_rain_drop_refraction() const {
+	return rain_drop_refraction;
+}
+
 void BaseMaterial3D::set_detail_uv(DetailUV p_detail_uv) {
 	if (detail_uv == p_detail_uv) {
 		return;
@@ -2562,6 +2785,13 @@ void BaseMaterial3D::_validate_property(PropertyInfo &p_property) const {
 		}
 
 		if (p_property.name == "grow_amount" && !grow_enabled) {
+			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+		}
+
+		if (p_property.name == "rain_porosity" && rain_mode != RAIN_MODE_SURFACE) {
+			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+		}
+		if (p_property.name.begins_with("rain_drop_") && rain_mode != RAIN_MODE_GLASS) {
 			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 		}
 
@@ -3397,6 +3627,17 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backlight"), &BaseMaterial3D::get_backlight);
 
 	ClassDB::bind_method(D_METHOD("set_refraction", "refraction"), &BaseMaterial3D::set_refraction);
+
+	ClassDB::bind_method(D_METHOD("set_rain_mode", "mode"), &BaseMaterial3D::set_rain_mode);
+	ClassDB::bind_method(D_METHOD("get_rain_mode"), &BaseMaterial3D::get_rain_mode);
+	ClassDB::bind_method(D_METHOD("set_rain_porosity", "porosity"), &BaseMaterial3D::set_rain_porosity);
+	ClassDB::bind_method(D_METHOD("get_rain_porosity"), &BaseMaterial3D::get_rain_porosity);
+	ClassDB::bind_method(D_METHOD("set_rain_drop_size", "size"), &BaseMaterial3D::set_rain_drop_size);
+	ClassDB::bind_method(D_METHOD("get_rain_drop_size"), &BaseMaterial3D::get_rain_drop_size);
+	ClassDB::bind_method(D_METHOD("set_rain_drop_amount", "amount"), &BaseMaterial3D::set_rain_drop_amount);
+	ClassDB::bind_method(D_METHOD("get_rain_drop_amount"), &BaseMaterial3D::get_rain_drop_amount);
+	ClassDB::bind_method(D_METHOD("set_rain_drop_refraction", "refraction"), &BaseMaterial3D::set_rain_drop_refraction);
+	ClassDB::bind_method(D_METHOD("get_rain_drop_refraction"), &BaseMaterial3D::get_rain_drop_refraction);
 	ClassDB::bind_method(D_METHOD("get_refraction"), &BaseMaterial3D::get_refraction);
 
 	ClassDB::bind_method(D_METHOD("set_point_size", "point_size"), &BaseMaterial3D::set_point_size);
@@ -3680,6 +3921,13 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "refraction_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_REFRACTION);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "refraction_texture_channel", PROPERTY_HINT_ENUM, "Red,Green,Blue,Alpha,Gray"), "set_refraction_texture_channel", "get_refraction_texture_channel");
 
+	ADD_GROUP("Rain", "rain_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "rain_mode", PROPERTY_HINT_ENUM, "Surface,Disabled,Glass"), "set_rain_mode", "get_rain_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rain_porosity", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_rain_porosity", "get_rain_porosity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rain_drop_size", PROPERTY_HINT_RANGE, "0.1,4,0.01"), "set_rain_drop_size", "get_rain_drop_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rain_drop_amount", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_rain_drop_amount", "get_rain_drop_amount");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rain_drop_refraction", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_rain_drop_refraction", "get_rain_drop_refraction");
+
 	ADD_GROUP("True Reflection", "true_reflection_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "true_reflection_enabled"), "set_feature", "get_feature", FEATURE_TRUE_REFLECTION);
 
@@ -3894,6 +4142,10 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(DISTANCE_FADE_PIXEL_DITHER);
 	BIND_ENUM_CONSTANT(DISTANCE_FADE_OBJECT_DITHER);
 
+	BIND_ENUM_CONSTANT(RAIN_MODE_SURFACE);
+	BIND_ENUM_CONSTANT(RAIN_MODE_DISABLED);
+	BIND_ENUM_CONSTANT(RAIN_MODE_GLASS);
+
 	BIND_ENUM_CONSTANT(STENCIL_MODE_DISABLED);
 	BIND_ENUM_CONSTANT(STENCIL_MODE_OUTLINE);
 	BIND_ENUM_CONSTANT(STENCIL_MODE_XRAY);
@@ -3935,6 +4187,10 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 	set_transmittance_depth(0.1);
 	set_transmittance_boost(0.0);
 	set_refraction(0.05);
+	set_rain_porosity(-1.0);
+	set_rain_drop_size(1.0);
+	set_rain_drop_amount(1.0);
+	set_rain_drop_refraction(1.0);
 	set_point_size(1);
 	set_uv1_offset(Vector3(0, 0, 0));
 	set_uv1_scale(Vector3(1, 1, 1));

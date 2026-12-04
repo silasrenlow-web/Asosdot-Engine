@@ -103,7 +103,7 @@ RendererSceneCull::TrueReflectionSurfaceFit RendererSceneCull::_true_reflection_
 
 	// The normal is the area weighted sum of the triangle normals. Triangles
 	// facing the other way are turned around first, so a double sided mirror
-	// (front and back faces) adds up instead of cancelling.
+	// (front and back faces) adds up instead of canceling.
 	Vector3 normal_sum;
 	Vector3 reference;
 	for (int t = 0; t < triangle_count; t++) {

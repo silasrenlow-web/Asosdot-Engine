@@ -11,6 +11,7 @@
 #define SCENE_DATA_FLAGS_USE_UV2_MATERIAL (1 << 5)
 #define SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS (1 << 6)
 #define SCENE_DATA_FLAGS_IN_SHADOW_PASS (1 << 7)
+#define SCENE_DATA_FLAGS_USE_RAIN (1 << 8)
 
 struct SceneData {
 	mat4 projection_matrix;
@@ -85,4 +86,12 @@ struct SceneData {
 	// Asosdot True Reflection: view space plane for gl_ClipDistance while a
 	// mirrored view renders; (0, 0, 0, 1) otherwise, which clips nothing.
 	vec4 true_reflection_clip_plane;
+
+	// Asosdot rain (SCENE_DATA_FLAGS_USE_RAIN). See rain_inc.glsl.
+	vec4 rain_state; // Intensity, wetness, puddles, quality (0 low .. 3 ultra).
+	vec4 rain_surface; // Darkening, gloss, ripples, streaks.
+	vec4 rain_wind; // Wind xyz (m/s), puddle scale (1/m).
+	vec4 rain_occlusion_origin; // Height field box centre, w 1 when there is one.
+	vec4 rain_occlusion_extents; // Its half size, w ripple frames per second.
+	vec4 rain_ripple; // 1 / ripple size (1/m), ripple frame count, lightning flash, 1 = built-in ripples.
 };

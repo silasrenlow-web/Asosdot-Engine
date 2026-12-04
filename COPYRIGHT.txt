@@ -63,6 +63,32 @@ Comment: Lens flare textures
 Copyright: 2012, hc (hackcraft.de)
 License: CC0-1.0
 
+Files: modules/rain/assets/rain_light.ogg
+ modules/rain/assets/rain_medium.ogg
+ modules/rain/assets/rain_heavy.ogg
+Comment: Rain (loopable), https://opengameart.org/content/rain-loopable
+Copyright: Ylmir
+License: CC0-1.0
+
+Files: modules/rain/assets/rain_window.ogg
+Comment: rain on window loop, https://opengameart.org/content/rain-on-window-loop
+Copyright: alxl
+License: CC0-1.0
+
+Files: modules/rain/assets/thunder_near_1.ogg
+ modules/rain/assets/thunder_near_2.ogg
+ modules/rain/assets/thunder_far_1.ogg
+ modules/rain/assets/thunder_far_2.ogg
+ modules/rain/assets/thunder_far_3.ogg
+Comment: Thunder, https://opengameart.org/content/thunder
+Copyright: Jerimee
+License: CC-BY-3.0
+
+Files: modules/rain/assets/thunder_rolling.ogg
+Comment: Rain + Long Thunder, https://opengameart.org/content/rain-long-thunder
+Copyright: WuxiaScrub
+License: CC0-1.0
+
 Files: misc/logo/*
 Comment: Godot Engine logo
 Copyright: 2017, Andrea Calabró
@@ -2387,3 +2413,7 @@ License: Zlib
  2. Altered source versions must be plainly marked as such, and must not be
     misrepresented as being the original software.
  3. This notice may not be removed or altered from any source distribution.
+
+License: CC-BY-3.0
+ Creative Commons Attribution 3.0 Unported.
+ The full text is at https://creativecommons.org/licenses/by/3.0/legalcode

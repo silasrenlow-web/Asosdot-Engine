@@ -165,6 +165,11 @@ ShaderTypes::ShaderTypes() {
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["SSS_TRANSMITTANCE_DEPTH"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["SSS_TRANSMITTANCE_BOOST"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["BACKLIGHT"] = ShaderLanguage::TYPE_VEC3;
+	// Asosdot rain: how hard it rains on this point and how wet it is (0..1,
+	// shelter included), and how much the surface darkens when wet.
+	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["RAIN_INTENSITY"] = constt(ShaderLanguage::TYPE_FLOAT);
+	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["RAIN_WETNESS"] = constt(ShaderLanguage::TYPE_FLOAT);
+	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["RAIN_POROSITY"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["AO"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["AO_LIGHT_AFFECT"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["EMISSION"] = ShaderLanguage::TYPE_VEC3;
@@ -260,6 +265,9 @@ ShaderTypes::ShaderTypes() {
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("specular_occlusion_disabled") });
 		// Asosdot: planar "True Reflection" of the real scene on flat surfaces.
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("true_reflection") });
+		// Asosdot rain: stay dry, or be a window (drops on glass, see BaseMaterial3D).
+		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("rain_disabled") });
+		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("rain_glass") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("read") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("write") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("write_depth_fail") });

@@ -35,9 +35,9 @@
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/effects/debug_effects.h"
 #include "servers/rendering/renderer_rd/effects/fsr.h"
+#include "servers/rendering/renderer_rd/effects/gaze_focus.h"
 #include "servers/rendering/renderer_rd/effects/lens_flare.h"
 #include "servers/rendering/renderer_rd/effects/luminance.h"
-#include "servers/rendering/renderer_rd/effects/gaze_focus.h"
 #include "servers/rendering/renderer_rd/effects/motion_blur.h"
 #include "servers/rendering/renderer_rd/effects/resolve.h"
 #include "servers/rendering/renderer_rd/effects/smaa.h"
@@ -142,6 +142,9 @@ protected:
 
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+	RID render_rain; // Asosdot: the RendererRain of the scenario being rendered.
+	void _fill_rain_data(RenderSceneDataRD &r_scene_data) const;
+	mutable RID rain_builtin_ripples; // RD texture of RendererRain::make_ripple_map(), made on first use.
 	static RendererSceneRenderRD *singleton;
 
 	/* Shadow atlas */
@@ -403,6 +406,7 @@ public:
 	virtual void update() override;
 
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) override;
+	virtual void set_render_rain(RID p_rain) override { render_rain = p_rain; }
 	_FORCE_INLINE_ RSE::ViewportDebugDraw get_debug_draw_mode() const {
 		return debug_draw;
 	}

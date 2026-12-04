@@ -705,6 +705,10 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth_highp";
 		actions.renames["SSS_TRANSMITTANCE_BOOST"] = "transmittance_boost_highp";
 		actions.renames["BACKLIGHT"] = "backlight_highp";
+		// Asosdot rain: Forward+ only; here nothing is ever wet.
+		actions.renames["RAIN_INTENSITY"] = "0.0";
+		actions.renames["RAIN_WETNESS"] = "0.0";
+		actions.renames["RAIN_POROSITY"] = "rain_porosity";
 		actions.renames["AO"] = "ao_highp";
 		actions.renames["AO_LIGHT_AFFECT"] = "ao_light_affect_highp";
 		actions.renames["EMISSION"] = "emission_highp";

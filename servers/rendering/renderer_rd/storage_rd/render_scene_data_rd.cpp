@@ -171,6 +171,17 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.flags |= material_uv2_mode ? SCENE_DATA_FLAGS_USE_UV2_MATERIAL : 0;
 	ubo.flags |= shadow_pass ? SCENE_DATA_FLAGS_IN_SHADOW_PASS : 0;
 
+	// Asosdot rain.
+	ubo.flags |= (rain.enabled && !shadow_pass) ? SCENE_DATA_FLAGS_USE_RAIN : 0;
+	for (int i = 0; i < 4; i++) {
+		ubo.rain_state[i] = rain.state[i];
+		ubo.rain_surface[i] = rain.surface[i];
+		ubo.rain_wind[i] = rain.wind[i];
+		ubo.rain_occlusion_origin[i] = rain.occlusion_origin[i];
+		ubo.rain_occlusion_extents[i] = rain.occlusion_extents[i];
+		ubo.rain_ripple[i] = rain.ripple[i];
+	}
+
 	if (p_debug_mode == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
 		ubo.flags |= SCENE_DATA_FLAGS_USE_AMBIENT_LIGHT;
 		ubo.ambient_light_color_energy[0] = 1;

@@ -1888,6 +1888,8 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 
 		scene_data.time = time;
 		scene_data.time_step = time_step;
+
+		_fill_rain_data(scene_data);
 	}
 
 	//assign render data
@@ -1956,6 +1958,84 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 
 void RendererSceneRenderRD::render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) {
 	_render_material(p_cam_transform, p_cam_projection, p_cam_orthogonal, p_instances, p_framebuffer, p_region, 1.0);
+}
+
+void RendererSceneRenderRD::_fill_rain_data(RenderSceneDataRD &r_scene_data) const {
+	RenderSceneDataRD::Rain &out = r_scene_data.rain;
+	out = RenderSceneDataRD::Rain();
+
+	const RendererRain::Rain *rain = RSG::rain ? RSG::rain->rain_get(render_rain) : nullptr;
+	if (rain == nullptr) {
+		return;
+	}
+	// Wet surfaces stay wet after the rain stops, and a flash can come from a
+	// storm that is only rumbling: anything nonzero keeps the rain on.
+	if (rain->intensity <= 0.0f && rain->wetness <= 0.0f && rain->puddles <= 0.0f && rain->flash <= 0.0f) {
+		return;
+	}
+
+	out.enabled = true;
+	out.state[0] = rain->intensity;
+	out.state[1] = rain->wetness;
+	out.state[2] = rain->puddles;
+	out.state[3] = float(RSG::rain->get_quality());
+	out.surface[0] = rain->darkening;
+	out.surface[1] = rain->gloss;
+	out.surface[2] = rain->ripples;
+	out.surface[3] = rain->streaks;
+	out.wind[0] = rain->wind.x;
+	out.wind[1] = rain->wind.y;
+	out.wind[2] = rain->wind.z;
+	out.wind[3] = rain->puddle_scale;
+	out.flash = rain->flash;
+	out.flash_color = rain->flash_color;
+
+	// The height field of the area around the camera: surfaces under anything
+	// in it are sheltered. It only exists once it has been drawn.
+	RendererRD::ParticlesStorage *particles_storage = RendererRD::ParticlesStorage::get_singleton();
+	if (rain->occlusion.is_valid() && particles_storage->owns_particles_collision(rain->occlusion) && particles_storage->particles_collision_is_heightfield(rain->occlusion)) {
+		RID texture = particles_storage->particles_collision_get_heightfield_texture(rain->occlusion);
+		if (texture.is_valid()) {
+			const Vector3 extents = particles_storage->particles_collision_get_extents(rain->occlusion) * rain->occlusion_transform.basis.get_scale();
+			out.occlusion_texture = texture;
+			out.occlusion_origin[0] = rain->occlusion_transform.origin.x;
+			out.occlusion_origin[1] = rain->occlusion_transform.origin.y;
+			out.occlusion_origin[2] = rain->occlusion_transform.origin.z;
+			out.occlusion_origin[3] = 1.0f;
+			out.occlusion_extents[0] = extents.x;
+			out.occlusion_extents[1] = extents.y;
+			out.occlusion_extents[2] = extents.z;
+		}
+	}
+	out.occlusion_extents[3] = rain->ripple_fps;
+
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	if (rain->ripple_texture.is_valid() && texture_storage->owns_texture(rain->ripple_texture) && texture_storage->texture_get_type(rain->ripple_texture) == RendererRD::TextureStorage::TYPE_LAYERED) {
+		out.ripple_texture = texture_storage->texture_get_rd_texture(rain->ripple_texture);
+		out.ripple[1] = float(texture_storage->texture_get_layers(rain->ripple_texture));
+	} else {
+		// No frames of its own: the built-in ripples (worked out in the shader
+		// from a map of drop spots, ripple[3] = 1).
+		if (rain_builtin_ripples.is_null()) {
+			const int size = 512;
+			RD::TextureFormat tf;
+			tf.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+			tf.width = size;
+			tf.height = size;
+			tf.array_layers = 1;
+			tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+			tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+			Vector<Vector<uint8_t>> layers;
+			layers.push_back(RendererRain::make_ripple_map(size, 48));
+			rain_builtin_ripples = RD::get_singleton()->texture_create(tf, RD::TextureView(), layers);
+			RD::get_singleton()->set_resource_name(rain_builtin_ripples, "Rain built-in ripples");
+		}
+		out.ripple_texture = rain_builtin_ripples;
+		out.ripple[1] = 1.0f;
+		out.ripple[3] = 1.0f;
+	}
+	out.ripple[0] = 1.0f / rain->ripple_size;
+	out.ripple[2] = rain->flash;
 }
 
 void RendererSceneRenderRD::render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) {
@@ -2344,6 +2424,9 @@ void RendererSceneRenderRD::init() {
 }
 
 RendererSceneRenderRD::~RendererSceneRenderRD() {
+	if (rain_builtin_ripples.is_valid()) {
+		RD::get_singleton()->free_rid(rain_builtin_ripples);
+	}
 	// Scene TLAS is owned by the renderer, not by any render buffer, so it has
 	// to be released explicitly. Its BLASes belong to the meshes and are freed
 	// with them.

@@ -52,7 +52,7 @@ class DustVolume3D : public GPUParticles3D {
 
 private:
 	Vector3 size = Vector3(4, 3, 4);
-	real_t density = 6.0; // Motes per cubic metre.
+	real_t density = 6.0; // Motes per cubic meter.
 	real_t mote_size = 0.02;
 	Color mote_color = Color(1, 0.95, 0.85);
 	real_t opacity = 0.5;

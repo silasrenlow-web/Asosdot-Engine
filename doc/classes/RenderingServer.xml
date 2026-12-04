@@ -1976,14 +1976,6 @@
 				Sets the [param flag] for a given [param instance] to [param enabled].
 			</description>
 		</method>
-		<method name="instance_geometry_set_true_reflection_visibility">
-			<return type="void" />
-			<param index="0" name="instance" type="RID" />
-			<param index="1" name="visibility" type="int" enum="RenderingServer.TrueReflectionVisibility" />
-			<description>
-				Sets whether the instance shows up in True Reflections. Equivalent to [member GeometryInstance3D.true_reflection_visibility].
-			</description>
-		</method>
 		<method name="instance_geometry_set_lightmap">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />
@@ -2036,6 +2028,14 @@
 				A transparency of [code]0.0[/code] is fully opaque, while [code]1.0[/code] is fully transparent. Values greater than [code]0.0[/code] (exclusive) will force the geometry's materials to go through the transparent pipeline, which is slower to render and can exhibit rendering issues due to incorrect transparency sorting. However, unlike using a transparent material, setting [param transparency] to a value greater than [code]0.0[/code] (exclusive) will [i]not[/i] disable shadow rendering.
 				In spatial shaders, [code]1.0 - transparency[/code] is set as the default value of the [code]ALPHA[/code] built-in.
 				[b]Note:[/b] [param transparency] is clamped between [code]0.0[/code] and [code]1.0[/code], so this property cannot be used to make transparent materials more opaque than they originally are.
+			</description>
+		</method>
+		<method name="instance_geometry_set_true_reflection_visibility">
+			<return type="void" />
+			<param index="0" name="instance" type="RID" />
+			<param index="1" name="visibility" type="int" enum="RenderingServer.TrueReflectionVisibility" />
+			<description>
+				Sets whether the instance shows up in True Reflections. Equivalent to [member GeometryInstance3D.true_reflection_visibility].
 			</description>
 		</method>
 		<method name="instance_geometry_set_visibility_range">
@@ -3578,6 +3578,83 @@
 				Sets the filter quality for omni and spot light shadows in 3D. See also [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. This parameter is global and cannot be set on a per-viewport basis.
 			</description>
 		</method>
+		<method name="rain_create">
+			<return type="RID" />
+			<description>
+				Creates a rain and returns its [RID]: weather, wet surfaces and lightning flashes for a scenario, see [method scenario_set_rain]. Free it with [method free_rid]. [Rain3D] makes and drives one; this is for doing the same by hand.
+			</description>
+		</method>
+		<method name="rain_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.RainQuality" />
+			<description>
+				Returns the rain quality of the whole game, see [method rain_set_quality].
+			</description>
+		</method>
+		<method name="rain_set_flash">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="energy" type="float" />
+			<param index="2" name="color" type="Color" />
+			<description>
+				Sets a lightning flash: the sky (and the light it gives) is brightened by [param energy] and the background tinted with [param color]. [code]0.0[/code] is no flash.
+			</description>
+		</method>
+		<method name="rain_set_occlusion">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="heightfield" type="RID" />
+			<param index="2" name="transform" type="Transform3D" />
+			<description>
+				Sets the height field ([GPUParticlesCollisionHeightField3D]) that tells what is under a roof: surfaces under something seen from above stay dry. [param transform] is the height field's transform. An invalid [param heightfield] makes everything open to the sky.
+			</description>
+		</method>
+		<method name="rain_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.RainQuality" />
+			<description>
+				Sets the rain quality of the whole game: the detail of the wet surfaces (ripples from Medium, water running down walls from High), and in [Rain3D] the drop count, splashes and height field. Starts as [member ProjectSettings.rendering/rain/quality].
+			</description>
+		</method>
+		<method name="rain_set_ripple_texture">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="texture_array" type="RID" />
+			<param index="2" name="fps" type="float" />
+			<param index="3" name="size" type="float" />
+			<description>
+				Sets the ripple animation of puddles: a [Texture2DArray] of height frames, played at [param fps], one tile covering [param size] metres. An invalid [RID] uses the built-in ripples (rings worked out in the shader, never looping); then [param fps] [code]30.0[/code] is real time and [param size] scales them.
+			</description>
+		</method>
+		<method name="rain_set_surface">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="darkening" type="float" />
+			<param index="2" name="gloss" type="float" />
+			<param index="3" name="ripples" type="float" />
+			<param index="4" name="streaks" type="float" />
+			<param index="5" name="puddle_scale" type="float" />
+			<description>
+				Sets how surfaces look wet: [param darkening] (darker when wet), [param gloss], [param ripples] (strength on puddles), [param streaks] (water running down walls), and [param puddle_scale] (one over the puddle size in metres).
+			</description>
+		</method>
+		<method name="rain_set_weather">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="intensity" type="float" />
+			<param index="2" name="wetness" type="float" />
+			<param index="3" name="puddles" type="float" />
+			<description>
+				Sets how hard it rains ([param intensity]), how wet surfaces are ([param wetness]) and how far the puddles have filled ([param puddles]), all [code]0.0[/code] to [code]1.0[/code].
+			</description>
+		</method>
+		<method name="rain_set_wind">
+			<return type="void" />
+			<param index="0" name="rain" type="RID" />
+			<param index="1" name="wind" type="Vector3" />
+			<description>
+				Sets the sideways speed of the drops in metres per second; under an eave, the side the wind blows to gets wet.
+			</description>
+		</method>
 		<method name="realtime_gi_create">
 			<return type="RID" />
 			<description>
@@ -3842,6 +3919,14 @@
 			<param index="1" name="environment" type="RID" />
 			<description>
 				Sets the fallback environment to be used by this scenario. The fallback environment is used if no environment is set. Internally, this is used by the editor to provide a default environment.
+			</description>
+		</method>
+		<method name="scenario_set_rain">
+			<return type="void" />
+			<param index="0" name="scenario" type="RID" />
+			<param index="1" name="rain" type="RID" />
+			<description>
+				Sets the rain of a scenario (see [method rain_create]); every material in it is made wet by it (Forward+ only). An invalid [param rain] removes it.
 			</description>
 		</method>
 		<method name="screen_space_roughness_limiter_set_active">
@@ -6196,6 +6281,21 @@
 		<constant name="DOF_BLUR_QUALITY_HIGH" value="3" enum="DOFBlurQuality">
 			Highest quality DOF blur. Results in the smoothest looking blur by taking the most samples, but is also significantly slower.
 		</constant>
+		<constant name="RAIN_QUALITY_LOW" value="0" enum="RainQuality">
+			Wet, glossy and darker surfaces and puddles only; few drops, no splashes.
+		</constant>
+		<constant name="RAIN_QUALITY_MEDIUM" value="1" enum="RainQuality">
+			Adds ripples on puddles, splashes, and a light for the lightning.
+		</constant>
+		<constant name="RAIN_QUALITY_HIGH" value="2" enum="RainQuality">
+			Adds water running down walls and more drops; the height field is drawn every frame.
+		</constant>
+		<constant name="RAIN_QUALITY_ULTRA" value="3" enum="RainQuality">
+			The most drops, the widest rain and the sharpest height field.
+		</constant>
+		<constant name="RAIN_QUALITY_MAX" value="4" enum="RainQuality">
+			Represents the size of the [enum RainQuality] enum.
+		</constant>
 		<constant name="LENS_FLARE_ELEMENT_GLOW" value="0" enum="LensFlareElementType">
 			A soft radial falloff. See [constant LensFlareElement.TYPE_GLOW].
 		</constant>
@@ -6319,7 +6419,10 @@
 		<constant name="INSTANCE_FLAG_IGNORE_OCCLUSION_CULLING" value="3" enum="InstanceFlags">
 			Always draw, even if the instance would be culled by occlusion culling. Does not affect view frustum culling.
 		</constant>
-		<constant name="INSTANCE_FLAG_MAX" value="4" enum="InstanceFlags">
+		<constant name="INSTANCE_FLAG_RAIN_DISABLED" value="4" enum="InstanceFlags">
+			The instance never gets wet in the rain. See [method scenario_set_rain].
+		</constant>
+		<constant name="INSTANCE_FLAG_MAX" value="5" enum="InstanceFlags">
 			Represents the size of the [enum InstanceFlags] enum.
 		</constant>
 		<constant name="SHADOW_CASTING_SETTING_OFF" value="0" enum="ShadowCastingSetting">

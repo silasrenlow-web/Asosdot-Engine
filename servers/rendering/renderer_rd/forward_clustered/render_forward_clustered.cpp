@@ -903,6 +903,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		// surfaces whose own material asked for it take one: a mirror's frame stays
 		// as it is even though the mirror glass is the same object.
 		instance_data.compressed_aabb_size[3] = (inst->true_reflection_layer >= 0 && surface->shader->uses_true_reflection_mode) ? float(inst->true_reflection_layer + 1) : 0.0f;
+		// Asosdot rain: 32 on top of that keeps the instance dry.
+		if (inst->rain_disabled) {
+			instance_data.compressed_aabb_size[3] += 32.0f;
+		}
 
 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
 
@@ -2310,6 +2314,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// We invert luminance_multiplier for sky so that we can combine it with exposure value.
 	float sky_luminance_multiplier = 1.0 / rb->get_luminance_multiplier();
 	float sky_brightness_multiplier = 1.0;
+	// Asosdot rain: a lightning flash lights up the sky and the background. Not
+	// the radiance (reflections and ambient): that would be re-rendered for
+	// every frame of a flash; the lightning light does that part.
+	const float rain_flash = p_render_data->scene_data->rain.flash;
+	const float rain_sky_flash = 1.0f + rain_flash * 2.0f;
 
 	Color clear_color;
 	bool load_color = false;
@@ -2367,6 +2376,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 
+		if (rain_flash > 0.0f && (bg_mode == RSE::ENV_BG_CLEAR_COLOR || bg_mode == RSE::ENV_BG_COLOR)) {
+			const Color flash = p_render_data->scene_data->rain.flash_color * (rain_flash * 0.12f);
+			clear_color.r += flash.r;
+			clear_color.g += flash.g;
+			clear_color.b += flash.b;
+		}
+
 		// setup sky if used for ambient, reflections, or background
 		if (draw_sky || draw_sky_fog_only || (reflection_source == RSE::ENV_REFLECTION_SOURCE_BG && bg_mode == RSE::ENV_BG_SKY) || reflection_source == RSE::ENV_REFLECTION_SOURCE_SKY || environment_get_ambient_source(p_render_data->environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
 			RENDER_TIMESTAMP("Setup Sky");
@@ -2388,7 +2404,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			if (draw_sky || draw_sky_fog_only) {
 				// update sky half/quarter res buffers (if required)
-				sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier);
+				sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier * rain_sky_flash);
 			}
 
 			RD::get_singleton()->draw_command_end_label();
@@ -2600,7 +2616,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_begin_label("Draw Sky");
 		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(color_only_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0u, p_render_data->render_region);
 
-		sky.draw_sky(draw_list, rb, p_render_data->environment, color_only_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier);
+		sky.draw_sky(draw_list, rb, p_render_data->environment, color_only_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier * rain_sky_flash);
 
 		RD::get_singleton()->draw_list_end();
 		RD::get_singleton()->draw_command_end_label();
@@ -4117,6 +4133,23 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID source = (p_render_data != nullptr && !is_multiview) ? true_reflection_get_cube_source(i) : RID();
 		u.append_id(source.is_valid() ? source : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK));
+		uniforms.push_back(u);
+	}
+
+	// Asosdot rain: the height field of the area around the camera (which
+	// surfaces are open to the sky) and the animated ripple frames.
+	{
+		const RenderSceneDataRD::Rain *rain = (p_render_data != nullptr && p_render_data->scene_data != nullptr) ? &p_render_data->scene_data->rain : nullptr;
+		RD::Uniform u;
+		u.binding = 48;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		u.append_id((rain != nullptr && rain->occlusion_texture.is_valid()) ? rain->occlusion_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
+		uniforms.push_back(u);
+
+		u = RD::Uniform();
+		u.binding = 49;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		u.append_id((rain != nullptr && rain->ripple_texture.is_valid()) ? rain->ripple_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK));
 		uniforms.push_back(u);
 	}
 

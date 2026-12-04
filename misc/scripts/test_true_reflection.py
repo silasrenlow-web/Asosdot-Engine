@@ -157,7 +157,7 @@ func run() -> void:
 	floor_material.roughness = 0.0
 
 	# --- A curved surface gets a live cubemap. -------------------------------------
-	# A chrome ball with a coloured box on each side: each colour must show on the
+	# A chrome ball with a colored box on each side: each colour must show on the
 	# side of the ball that faces it. The floor stays a mirror meanwhile, which
 	# also checks flat and curved reflections together.
 	var sphere_mesh := SphereMesh.new()

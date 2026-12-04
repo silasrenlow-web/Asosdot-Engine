@@ -1,0 +1,328 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Rain3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Rain for a whole scene: drops, splashes, wet surfaces and puddles, lightning, thunder and sound.
+	</brief_description>
+	<description>
+		Add one [Rain3D] to a scene and it rains around the camera. Everything is made by the node itself; every built-in sound and texture can be replaced by the game's own.
+		- [b]Drops[/b] fall as GPU particles drawn as thin streaks, leaning with the wind. They stop at roofs and anything else that is drawn: a height field of the scene, seen from above, follows the camera, so no physics shapes are needed.
+		- [b]Splashes[/b]: where a drop lands, a crown of water rises and throws off a few droplets, on the exact surface it hit. The rings on puddles come from the wet surfaces.
+		- [b]Distant rain[/b]: past the particles, a veil of falling streaks around the camera fills the view.
+		- [b]Wet surfaces[/b]: every material in the scene gets wet with no change to it (Forward+ only). Porous surfaces go darker, everything gets glossy, puddles fill flat ground with rings rippling out where the drops land (drawn in the reflections, never repeating), and water runs down walls. Under a roof stays dry, from the same height field. A material can opt out or choose how wet it gets in its Rain properties ([member BaseMaterial3D.rain_mode], [member BaseMaterial3D.rain_porosity]), a mesh with [member GeometryInstance3D.rain_wettable], and a shader with [code]render_mode rain_disabled[/code] or by writing [code]RAIN_POROSITY[/code].
+		- [b]Glass[/b]: a material with [member BaseMaterial3D.rain_mode] set to Glass shows drops sitting and running down it, bending the light behind them.
+		- [b]Lightning[/b]: flickering flashes light up the sky and the world (with shadows, so a roof keeps it out), with bolts in the sky, and thunder comes from where it struck after the time the sound needs to get there. They happen on their own ([member lightning_enabled]) or from code ([method strike_lightning]).
+		- [b]Sound[/b]: light, medium and heavy rain crossfade with [member intensity], and the rain sounds muffled under a roof (found with physics rays, [member shelter_mask]).
+		- [b]Wetness[/b] builds up while it rains and dries after ([member wetness], [member puddles]); both are saved with the scene, so a game loaded mid-storm starts wet.
+		- [b]Quality[/b] is one setting for the whole game: [member ProjectSettings.rendering/rain/quality], changed at run time with [method RenderingServer.rain_set_quality] from a settings menu. It sets the drop count, the splashes, the height field and the detail of the wet surfaces.
+		[codeblock]
+		# A storm that rolls in, and a camera shake for close strikes.
+		@onready var rain: Rain3D = $Rain3D
+		
+		func _ready():
+			rain.apply_preset(Rain3D.PRESET_STORM)
+			rain.intensity = 0.0
+			rain.fade_to(1.0, 20.0)
+			rain.lightning_struck.connect(_on_lightning)
+		
+		func _on_lightning(distance, strength):
+			if distance &lt; 300.0:
+				shake_camera(strength)
+		
+		# A settings menu: 0 = Low ... 3 = Ultra.
+		func _on_rain_quality_selected(index):
+			RenderingServer.rain_set_quality(index)
+		[/codeblock]
+		[b]Note:[/b] Only one [Rain3D] per [World3D] makes surfaces wet (the last one that entered it). Its own meshes live on render layer [member rain_layer] (20 by default): meshes on that layer do not stop the rain, and a camera must see that layer to see the rain.
+		[b]Note:[/b] The built-in thunder is CC-BY 3.0: a game that uses it must credit it, for example: Thunder sounds: "Thunder" by Jerimee (https://opengameart.org/content/thunder), licensed CC-BY 3.0. The rain sounds are CC0, and the streak, splash and ripple textures are made by the engine. See [code]modules/rain/assets/CREDITS.md[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="apply_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Rain3D.Preset" />
+			<description>
+				Sets the drops, splashes, wind, lightning, wetness and sound volume to one of the [enum Preset] looks, and [member intensity] with them. Change anything after it.
+			</description>
+		</method>
+		<method name="fade_to">
+			<return type="void" />
+			<param index="0" name="intensity" type="float" />
+			<param index="1" name="seconds" type="float" default="6.0" />
+			<description>
+				Changes [member intensity] to [param intensity] smoothly over [param seconds]. Setting [member intensity] directly stops the fade.
+			</description>
+		</method>
+		<method name="get_effective_intensity" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how hard it rains right now: [member intensity], or [code]0.0[/code] when [member enabled] is off.
+			</description>
+		</method>
+		<method name="get_rain" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the [RID] of the rain on the [RenderingServer] (see [method RenderingServer.rain_create]).
+			</description>
+		</method>
+		<method name="get_shelter" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns [code]0.0[/code] when the camera (or [member follow_target]) is in the open, [code]1.0[/code] under a roof, smoothed. Found with physics rays on [member shelter_mask]; always [code]0.0[/code] in the editor.
+			</description>
+		</method>
+		<method name="is_point_sheltered" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="point" type="Vector3" />
+			<description>
+				Returns [code]true[/code] when a physics body on [member shelter_mask] is above [param point] (within 30 metres).
+			</description>
+		</method>
+		<method name="is_sheltered" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the camera (or [member follow_target]) is under a roof. See [signal sheltered_changed].
+			</description>
+		</method>
+		<method name="refresh_occlusion">
+			<return type="void" />
+			<description>
+				Draws the height field of the scene again (after a door moved or a roof was built), so the drops and the wet surfaces follow. Not needed with [member always_update_occlusion], nor on High and Ultra quality, where it is drawn every frame.
+			</description>
+		</method>
+		<method name="strike_lightning">
+			<return type="void" />
+			<param index="0" name="distance" type="float" default="-1.0" />
+			<param index="1" name="strength" type="float" default="1.0" />
+			<description>
+				A lightning strike now: the flash, a bolt (with [member lightning_bolts], when it is closer than 3 km), and the thunder after [code]distance / 343 * thunder_delay_scale[/code] seconds. [param distance] is in metres; a negative one picks one at random (mostly far, now and then overhead). [param strength] multiplies the flash. Works whether or not [member lightning_enabled] is on.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="always_update_occlusion" type="bool" setter="set_always_update_occlusion" getter="is_always_updating_occlusion" default="false">
+			Draws the height field of the scene every frame, so moving things (doors, platforms) stop the rain where they are. On High and Ultra quality it is always drawn every frame; on Low and Medium only when the camera moves to the next meter, or after [method refresh_occlusion].
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="524287">
+			The render layers of the meshes that stop the rain and keep the surfaces under them dry. [member rain_layer] is always left out.
+		</member>
+		<member name="distant_rain" type="bool" setter="set_distant_rain" getter="has_distant_rain" default="true">
+			Draws a veil of falling streaks past the particles, so the rain does not end a few metres away.
+		</member>
+		<member name="distant_rain_opacity" type="float" setter="set_distant_rain_opacity" getter="get_distant_rain_opacity" default="0.5">
+			How thick the distant rain looks.
+		</member>
+		<member name="drop_color" type="Color" setter="set_drop_color" getter="get_drop_color" default="Color(0.72, 0.78, 0.88, 1)">
+			The colour of the drops (and, lighter, of the splashes).
+		</member>
+		<member name="drop_glow" type="float" setter="set_drop_glow" getter="get_drop_glow" default="0.06">
+			Light the drops always have, so they can be seen in the dark.
+		</member>
+		<member name="drop_length" type="float" setter="set_drop_length" getter="get_drop_length" default="0.9">
+			Length of a drop's streak, in metres. Real drops look about this long at a normal shutter speed.
+		</member>
+		<member name="drop_light_scatter" type="float" setter="set_drop_light_scatter" getter="get_drop_light_scatter" default="1.6">
+			How much a light behind the rain lights the drops up (rain glows in front of a street lamp).
+		</member>
+		<member name="drop_opacity" type="float" setter="set_drop_opacity" getter="get_drop_opacity" default="0.7">
+			How visible the drops are.
+		</member>
+		<member name="drop_width" type="float" setter="set_drop_width" getter="get_drop_width" default="0.011">
+			Width of a drop's streak, in metres. Far drops are drawn a little wider so they do not shimmer away.
+		</member>
+		<member name="drying_time" type="float" setter="set_drying_time" getter="get_drying_time" default="120.0">
+			Seconds for a soaked surface to dry once the rain stops. Puddles take half as long again.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			When off, it does not rain (surfaces still dry slowly).
+		</member>
+		<member name="fall_below" type="float" setter="set_fall_below" getter="get_fall_below" default="10.0">
+			How far below the camera the drops still fall (for a camera on a hill or a balcony).
+		</member>
+		<member name="fall_speed" type="float" setter="set_fall_speed" getter="get_fall_speed" default="13.0">
+			How fast the drops fall, in metres per second. Real rain falls at 4 (drizzle) to 9 (big drops) m/s; faster looks better at game frame rates.
+		</member>
+		<member name="follow_target" type="NodePath" setter="set_follow_target" getter="get_follow_target" default="NodePath(&quot;&quot;)">
+			The rain falls around this node. Empty: around the current camera (in the editor, the editor's camera).
+		</member>
+		<member name="intensity" type="float" setter="set_intensity" getter="get_intensity" default="0.7">
+			How hard it rains, [code]0.0[/code] (dry) to [code]1.0[/code]. Drives the amount of drops and splashes, the ripples and running water on the surfaces, how wet things get and which rain sound plays. See [method fade_to].
+		</member>
+		<member name="lightning_bolts" type="bool" setter="set_lightning_bolts" getter="has_lightning_bolts" default="true">
+			Draws a lightning bolt in the sky for strikes closer than 3 km.
+		</member>
+		<member name="lightning_color" type="Color" setter="set_lightning_color" getter="get_lightning_color" default="Color(0.78, 0.86, 1, 1)">
+			The colour of the flash, the bolts and the light.
+		</member>
+		<member name="lightning_enabled" type="bool" setter="set_lightning_enabled" getter="is_lightning_enabled" default="false">
+			Lightning strikes on its own, every [member lightning_min_interval] to [member lightning_max_interval] seconds, while [member intensity] is at least [member lightning_min_rain]. Not in the editor (use the [b]Strike Lightning[/b] button).
+		</member>
+		<member name="lightning_light" type="bool" setter="set_lightning_light" getter="has_lightning_light" default="true">
+			A flash lights up the world from the sky, with shadows (Medium quality and up; on Low only the sky flashes).
+		</member>
+		<member name="lightning_max_interval" type="float" setter="set_lightning_max_interval" getter="get_lightning_max_interval" default="70.0">
+			Longest time between two strikes, in seconds.
+		</member>
+		<member name="lightning_min_interval" type="float" setter="set_lightning_min_interval" getter="get_lightning_min_interval" default="25.0">
+			Shortest time between two strikes, in seconds.
+		</member>
+		<member name="lightning_min_rain" type="float" setter="set_lightning_min_rain" getter="get_lightning_min_rain" default="0.3">
+			Lightning strikes on its own only while [member intensity] is at least this.
+		</member>
+		<member name="lightning_strength" type="float" setter="set_lightning_strength" getter="get_lightning_strength" default="1.0">
+			How bright the flashes are.
+		</member>
+		<member name="lightning_strike_button" type="Callable" setter="" getter="get_strike_lightning_button" default="Callable()">
+			The [b]Strike Lightning[/b] button of the inspector: a strike 150 to 900 metres away, to see the flash and bolt in the editor.
+		</member>
+		<member name="max_puddles" type="float" setter="set_max_puddles" getter="get_max_puddles" default="0.6">
+			How far puddles fill at full [member intensity] ([code]1.0[/code]: most flat ground is under water).
+		</member>
+		<member name="max_wetness" type="float" setter="set_max_wetness" getter="get_max_wetness" default="1.0">
+			How wet surfaces get when it has rained long enough.
+		</member>
+		<member name="puddle_fill_time" type="float" setter="set_puddle_fill_time" getter="get_puddle_fill_time" default="90.0">
+			Seconds for the puddles to fill at full rain.
+		</member>
+		<member name="puddle_size" type="float" setter="set_puddle_size" getter="get_puddle_size" default="4.0">
+			About how big a puddle is, in metres.
+		</member>
+		<member name="puddles" type="float" setter="set_puddles" getter="get_puddles" default="0.0">
+			How far the puddles have filled, [code]0.0[/code] to [code]1.0[/code]. Worked out from the rain while [member wetness_follows_rain] is on; set it yourself when it is off.
+		</member>
+		<member name="rain_height" type="float" setter="set_rain_height" getter="get_rain_height" default="18.0">
+			How far above the camera the drops start. Must be higher than the highest roof near the player.
+		</member>
+		<member name="rain_layer" type="int" setter="set_rain_layer" getter="get_rain_layer" default="20">
+			The render layer the rain's own meshes are on (drops, splashes, distant rain, bolts). That layer never stops the rain, so it must not be used by the level.
+		</member>
+		<member name="ripple_fps" type="float" setter="set_ripple_fps" getter="get_ripple_fps" default="30.0">
+			Frames per second of [member ripple_texture]. With the built-in ripples, how fast they play: [code]30.0[/code] is real time.
+		</member>
+		<member name="ripple_size" type="float" setter="set_ripple_size" getter="get_ripple_size" default="1.2">
+			The size, in metres, that one tile of [member ripple_texture] covers on the ground. With the built-in ripples, the rings grow to about a sixth of it across ([code]1.2[/code]: about 20 cm wide).
+		</member>
+		<member name="ripple_texture" type="Texture2DArray" setter="set_ripple_texture" getter="get_ripple_texture">
+			Your own ripple animation: a [Texture2DArray] of height frames (white = high), one layer per frame, tiling. Empty: the built-in ripples, which are worked out in the shader from a map of drop spots (up to four layers as the rain gets heavier, each spot firing by chance), so they are smooth up close, fade out where they would be finer than a pixel and never loop.
+		</member>
+		<member name="shelter_mask" type="int" setter="set_shelter_mask" getter="get_shelter_mask" default="1">
+			The physics layers that count as a roof for the sound and the lightning: under them the rain sounds muffled and flashes are dimmer.
+		</member>
+		<member name="sound_bus" type="StringName" setter="set_sound_bus" getter="get_sound_bus" default="&amp;&quot;Master&quot;">
+			The audio bus the rain and thunder play on.
+		</member>
+		<member name="sound_enabled" type="bool" setter="set_sound_enabled" getter="is_sound_enabled" default="true">
+			Plays the rain and thunder sounds (never in the editor).
+		</member>
+		<member name="sound_heavy" type="AudioStream" setter="set_sound_heavy" getter="get_sound_heavy">
+			Your own heavy rain loop. Empty: the built-in one (or the nearest of your own other rain sounds).
+		</member>
+		<member name="sound_light" type="AudioStream" setter="set_sound_light" getter="get_sound_light">
+			Your own light rain loop. Empty: the built-in one (or the nearest of your own other rain sounds).
+		</member>
+		<member name="sound_medium" type="AudioStream" setter="set_sound_medium" getter="get_sound_medium">
+			Your own medium rain loop. Empty: the built-in one (or the nearest of your own other rain sounds).
+		</member>
+		<member name="sound_sheltered" type="AudioStream" setter="set_sound_sheltered" getter="get_sound_sheltered">
+			Your own loop of rain heard from under a roof. Empty: the built-in rain on a window.
+		</member>
+		<member name="sound_volume_db" type="float" setter="set_sound_volume_db" getter="get_sound_volume_db" default="-6.0">
+			Volume of the rain sound at full [member intensity].
+		</member>
+		<member name="splash_amount" type="float" setter="set_splash_amount" getter="get_splash_amount" default="0.8">
+			How many of the drops that land make a splash.
+		</member>
+		<member name="splash_height" type="float" setter="set_splash_height" getter="get_splash_height" default="0.14">
+			How high the droplets of a splash jump, in metres.
+		</member>
+		<member name="splash_opacity" type="float" setter="set_splash_opacity" getter="get_splash_opacity" default="0.7">
+			How visible the splashes are.
+		</member>
+		<member name="splash_size" type="float" setter="set_splash_size" getter="get_splash_size" default="0.07">
+			How wide (and tall) the crown of water a drop throws up is, in metres. The droplets scale with it.
+		</member>
+		<member name="surface_darkening" type="float" setter="set_surface_darkening" getter="get_surface_darkening" default="1.0">
+			How much darker wet surfaces get (porous ones the most).
+		</member>
+		<member name="surface_gloss" type="float" setter="set_surface_gloss" getter="get_surface_gloss" default="1.0">
+			How glossy wet surfaces get.
+		</member>
+		<member name="surface_ripples" type="float" setter="set_surface_ripples" getter="get_surface_ripples" default="1.0">
+			How strong the ripples on puddles are.
+		</member>
+		<member name="surface_streaks" type="float" setter="set_surface_streaks" getter="get_surface_streaks" default="1.0">
+			How much water runs down walls (High and Ultra quality).
+		</member>
+		<member name="thunder_delay_scale" type="float" setter="set_thunder_delay_scale" getter="get_thunder_delay_scale" default="0.5">
+			How long the thunder takes after the flash: [code]1.0[/code] is real (about 3 seconds a kilometer), smaller is shorter.
+		</member>
+		<member name="thunder_far_sounds" type="AudioStream[]" setter="set_thunder_far_sounds" getter="get_thunder_far_sounds" default="[]">
+			Your own thunder for strikes farther than 700 m; one is picked at random. Empty: [member thunder_near_sounds], or the built-in ones when both are empty.
+		</member>
+		<member name="thunder_near_sounds" type="AudioStream[]" setter="set_thunder_near_sounds" getter="get_thunder_near_sounds" default="[]">
+			Your own thunder for strikes closer than 700 m; one is picked at random. Empty: [member thunder_far_sounds], or the built-in ones when both are empty.
+		</member>
+		<member name="thunder_volume_db" type="float" setter="set_thunder_volume_db" getter="get_thunder_volume_db" default="0.0">
+			Volume of a close thunder. Far ones are quieter and muffled.
+		</member>
+		<member name="wetness" type="float" setter="set_wetness" getter="get_wetness" default="0.0">
+			How wet surfaces are, [code]0.0[/code] to [code]1.0[/code]. Worked out from the rain while [member wetness_follows_rain] is on (in the editor, as it would be after raining a while); set it yourself when it is off, for a wet street with no rain.
+		</member>
+		<member name="wetness_follows_rain" type="bool" setter="set_wetness_follows_rain" getter="is_wetness_following_rain" default="true">
+			Surfaces get wet while it rains (over [member wetting_time]) and dry after (over [member drying_time]). Off: [member wetness] and [member puddles] are yours to set.
+		</member>
+		<member name="wetting_time" type="float" setter="set_wetting_time" getter="get_wetting_time" default="30.0">
+			Seconds of full rain for a dry surface to get soaked.
+		</member>
+		<member name="wind_direction" type="float" setter="set_wind_direction" getter="get_wind_direction" default="20.0">
+			Which way the wind blows, in degrees around the up axis ([code]0[/code] towards +Z, [code]90[/code] towards +X).
+		</member>
+		<member name="wind_gust_speed" type="float" setter="set_wind_gust_speed" getter="get_wind_gust_speed" default="0.4">
+			How quickly the gusts come and go.
+		</member>
+		<member name="wind_gusts" type="float" setter="set_wind_gusts" getter="get_wind_gusts" default="0.3">
+			How much the wind comes in gusts.
+		</member>
+		<member name="wind_strength" type="float" setter="set_wind_strength" getter="get_wind_strength" default="0.08">
+			How far the drops lean with the wind (sideways metres per meter fallen).
+		</member>
+	</members>
+	<signals>
+		<signal name="lightning_struck">
+			<param index="0" name="distance" type="float" />
+			<param index="1" name="strength" type="float" />
+			<description>
+				Lightning struck [param distance] metres away with a flash of [param strength]. React to it: a camera shake for a close one, a power flicker, a monster that looks up.
+			</description>
+		</signal>
+		<signal name="sheltered_changed">
+			<param index="0" name="sheltered" type="bool" />
+			<description>
+				The camera (or [member follow_target]) went under a roof or back out.
+			</description>
+		</signal>
+		<signal name="thunder">
+			<param index="0" name="distance" type="float" />
+			<description>
+				The thunder of a strike [param distance] metres away started playing.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="PRESET_DRIZZLE" value="0" enum="Preset">
+			Fine, light rain with no wind; surfaces get only damp.
+		</constant>
+		<constant name="PRESET_RAIN" value="1" enum="Preset">
+			Steady rain.
+		</constant>
+		<constant name="PRESET_DOWNPOUR" value="2" enum="Preset">
+			Heavy rain with puddles everywhere and lightning now and then.
+		</constant>
+		<constant name="PRESET_STORM" value="3" enum="Preset">
+			Heavy rain in strong, gusty wind, with frequent lightning.
+		</constant>
+		<constant name="PRESET_MAX" value="4" enum="Preset">
+			The number of presets.
+		</constant>
+	</constants>
+</class>

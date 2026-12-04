@@ -2479,7 +2479,7 @@ void MeshPaintEditorPlugin::_build_dock() {
 	angle_limit_slider = make_slider(TTR("Angle Limit"), 5, 89, 1, 66, TTR("Smart Unwrap: faces bent more than this from their island start a new island."));
 	angle_limit_slider->set_suffix(U"°");
 	left->add_child(angle_limit_slider);
-	padding_slider = make_slider(TTR("Island Margin"), 0, 32, 1, 4, TTR("Texels between islands, so paint never bleeds into a neighbour."));
+	padding_slider = make_slider(TTR("Island Margin"), 0, 32, 1, 4, TTR("Texels between islands, so paint never bleeds into a neighbor."));
 	padding_slider->set_suffix("px");
 	left->add_child(padding_slider);
 	HBoxContainer *resolution_row = memnew(HBoxContainer);

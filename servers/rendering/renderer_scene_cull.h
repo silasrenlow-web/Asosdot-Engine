@@ -357,6 +357,7 @@ public:
 		RID fallback_environment;
 		RID camera_attributes;
 		RID compositor;
+		RID rain; // Asosdot: RendererRain state every view of this scenario shades with.
 		RID reflection_probe_shadow_atlas;
 		RID reflection_atlas;
 		uint64_t used_viewport_visibility_bits;
@@ -395,6 +396,7 @@ public:
 	virtual void scenario_set_camera_attributes(RID p_scenario, RID p_attributes);
 	virtual void scenario_set_fallback_environment(RID p_scenario, RID p_environment);
 	virtual void scenario_set_compositor(RID p_scenario, RID p_compositor);
+	virtual void scenario_set_rain(RID p_scenario, RID p_rain);
 	virtual void scenario_set_reflection_atlas_size(RID p_scenario, int p_reflection_size, int p_reflection_count);
 	virtual bool is_scenario(RID p_scenario) const;
 	virtual RID scenario_get_environment(RID p_scenario);
@@ -435,6 +437,7 @@ public:
 
 		bool ignore_occlusion_culling;
 		bool ignore_all_culling;
+		bool rain_disabled = false; // Asosdot: INSTANCE_FLAG_RAIN_DISABLED.
 
 		Vector<RID> materials;
 

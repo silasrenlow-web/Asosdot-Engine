@@ -210,6 +210,12 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_tangent |= uses_normal_map;
 	uses_tangent |= uses_bent_normal_map;
 
+	// Asosdot rain: surfaces seen through (alpha blended, or not mixed at all)
+	// are not made wet; alpha scissor and hash ones (leaves) are.
+	if (unshaded || blend_mode != BLEND_MODE_MIX || (uses_alpha && !uses_alpha_clip && !uses_depth_prepass_alpha)) {
+		gen_code.defines.push_back("\n#define RAIN_TRANSPARENT\n");
+	}
+
 	stencil_enabled = stencil_referencei != -1;
 	stencil_flags = stencil_readi | stencil_writei | stencil_write_depth_faili;
 	stencil_compare = StencilCompare(stencil_comparei);
@@ -766,6 +772,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth";
 		actions.renames["SSS_TRANSMITTANCE_BOOST"] = "transmittance_boost";
 		actions.renames["BACKLIGHT"] = "backlight";
+		actions.renames["RAIN_INTENSITY"] = "rain_intensity";
+		actions.renames["RAIN_WETNESS"] = "rain_wetness";
+		actions.renames["RAIN_POROSITY"] = "rain_porosity";
 		actions.renames["AO"] = "ao";
 		actions.renames["AO_LIGHT_AFFECT"] = "ao_light_affect";
 		actions.renames["EMISSION"] = "emission";
@@ -849,6 +858,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";
 		actions.usage_defines["SSS_TRANSMITTANCE_DEPTH"] = "#define ENABLE_TRANSMITTANCE\n";
 		actions.usage_defines["BACKLIGHT"] = "#define LIGHT_BACKLIGHT_USED\n";
+		actions.usage_defines["RAIN_INTENSITY"] = "#define RAIN_INPUT_USED\n";
+		actions.usage_defines["RAIN_WETNESS"] = "#define RAIN_INPUT_USED\n";
 		actions.usage_defines["SCREEN_UV"] = "#define SCREEN_UV_USED\n";
 
 		actions.usage_defines["FOG"] = "#define CUSTOM_FOG_USED\n";
@@ -899,6 +910,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.render_mode_defines["specular_occlusion_disabled"] = "#define SPECULAR_OCCLUSION_DISABLED\n";
 		actions.render_mode_defines["true_reflection"] = "#define TRUE_REFLECTION_USED\n";
+		actions.render_mode_defines["rain_disabled"] = "#define RAIN_DISABLED\n";
+		actions.render_mode_defines["rain_glass"] = "#define RAIN_GLASS\n";
 
 		actions.base_texture_binding_index = 1;
 		actions.texture_layout_set = RenderForwardClustered::MATERIAL_UNIFORM_SET;

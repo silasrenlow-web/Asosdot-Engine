@@ -958,6 +958,27 @@ public:
 	FUNC2(lens_flare_set_occlusion_exceptions, RID, const TypedArray<RID> &)
 	FUNC6(lens_flare_set_fade, RID, float, float, float, float, float)
 
+	/* RAIN API (Asosdot) */
+
+#undef server_name
+#undef ServerName
+#define ServerName RendererRain
+#define server_name RSG::rain
+
+	FUNCRIDSPLIT(rain)
+
+	FUNC4(rain_set_weather, RID, float, float, float)
+	FUNC2(rain_set_wind, RID, const Vector3 &)
+	FUNC6(rain_set_surface, RID, float, float, float, float, float)
+	FUNC3(rain_set_occlusion, RID, RID, const Transform3D &)
+	FUNC4(rain_set_ripple_texture, RID, RID, float, float)
+	FUNC3(rain_set_flash, RID, float, const Color &)
+
+	// Atomic in the storage, so no trip through the command queue (and no stall
+	// when a game reads it back).
+	virtual void rain_set_quality(RSE::RainQuality p_quality) override { RSG::rain->set_quality(p_quality); }
+	virtual RSE::RainQuality rain_get_quality() const override { return RSG::rain->get_quality(); }
+
 	/* SCENARIO API */
 
 #undef server_name
@@ -972,6 +993,7 @@ public:
 	FUNC2(scenario_set_camera_attributes, RID, RID)
 	FUNC2(scenario_set_fallback_environment, RID, RID)
 	FUNC2(scenario_set_compositor, RID, RID)
+	FUNC2(scenario_set_rain, RID, RID)
 
 	/* INSTANCING API */
 	FUNCRIDSPLIT(instance)

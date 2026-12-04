@@ -1,0 +1,35 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+import rain_builders
+
+env_rain = env_modules.Clone()
+
+# The built in sounds are Ogg Vorbis, loaded with the vorbis module's stream.
+if env["module_vorbis_enabled"]:
+    if env["builtin_libvorbis"]:
+        env_rain.Prepend(CPPPATH=["#thirdparty/libvorbis"])
+    if env["builtin_libogg"]:
+        env_rain.Prepend(CPPPATH=["#thirdparty/libogg"])
+
+env_rain.CommandNoCache(
+    "rain_assets.gen.h",
+    [
+        "assets/rain_light.ogg",
+        "assets/rain_medium.ogg",
+        "assets/rain_heavy.ogg",
+        "assets/rain_window.ogg",
+        "assets/thunder_near_1.ogg",
+        "assets/thunder_near_2.ogg",
+        "assets/thunder_far_1.ogg",
+        "assets/thunder_far_2.ogg",
+        "assets/thunder_far_3.ogg",
+        "assets/thunder_rolling.ogg",
+    ],
+    env.Run(rain_builders.make_assets_header),
+)
+
+env_rain.add_source_files(env.modules_sources, "*.cpp")

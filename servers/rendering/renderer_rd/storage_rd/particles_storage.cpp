@@ -2033,6 +2033,12 @@ AABB ParticlesStorage::particles_collision_get_aabb(RID p_particles_collision) c
 	}
 }
 
+RID ParticlesStorage::particles_collision_get_heightfield_texture(RID p_particles_collision) const {
+	const ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
+	ERR_FAIL_NULL_V(particles_collision, RID());
+	return particles_collision->heightfield_texture;
+}
+
 Vector3 ParticlesStorage::particles_collision_get_extents(RID p_particles_collision) const {
 	const ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
 	ERR_FAIL_NULL_V(particles_collision, Vector3());

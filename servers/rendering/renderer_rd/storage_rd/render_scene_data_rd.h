@@ -59,6 +59,22 @@ public:
 	// For billboards to cast correct shadows.
 	Transform3D main_cam_transform;
 
+	// Asosdot rain, filled from the scenario's RendererRain for views of it
+	// (off in shadow, height field and material passes).
+	struct Rain {
+		bool enabled = false;
+		float state[4] = {}; // Intensity, wetness, puddles, quality.
+		float surface[4] = {}; // Darkening, gloss, ripples, streaks.
+		float wind[4] = {}; // Wind xyz (m/s), puddle scale (1/m).
+		float occlusion_origin[4] = {}; // Height field box centre, 1 when there is one.
+		float occlusion_extents[4] = {}; // Its half size, ripple frames per second.
+		float ripple[4] = {}; // 1 / ripple size (1/m), ripple frame count, flash, 1 = built-in ripples.
+		RID occlusion_texture; // RD textures; invalid = none.
+		RID ripple_texture;
+		float flash = 0.0f;
+		Color flash_color;
+	} rain;
+
 	// For stereo rendering
 	uint32_t view_count = 1;
 	Vector3 view_eye_offset[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -117,6 +133,7 @@ private:
 		SCENE_DATA_FLAGS_USE_UV2_MATERIAL = 1 << 5,
 		SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS = 1 << 6,
 		SCENE_DATA_FLAGS_IN_SHADOW_PASS = 1 << 7, // Only used by Forward+ renderer.
+		SCENE_DATA_FLAGS_USE_RAIN = 1 << 8, // Asosdot rain: surfaces get wet.
 		SCENE_DATA_FLAGS_MAX
 	};
 
@@ -190,6 +207,14 @@ private:
 
 		// View space, written to gl_ClipDistance. (0, 0, 0, 1) clips nothing.
 		float true_reflection_clip_plane[4];
+
+		// Asosdot rain (see Rain above).
+		float rain_state[4];
+		float rain_surface[4];
+		float rain_wind[4];
+		float rain_occlusion_origin[4];
+		float rain_occlusion_extents[4];
+		float rain_ripple[4];
 	};
 
 	struct UBODATA {

@@ -502,6 +502,11 @@ layout(set = 1, binding = 45) uniform texture2DArray true_reflection_cube_1;
 layout(set = 1, binding = 46) uniform texture2DArray true_reflection_cube_2;
 layout(set = 1, binding = 47) uniform texture2DArray true_reflection_cube_3;
 
+// Asosdot rain: the height field around the camera (reversed depth seen from
+// above: 1 = top of its box) and the ripple height frames.
+layout(set = 1, binding = 48) uniform texture2D rain_occlusion_texture;
+layout(set = 1, binding = 49) uniform texture2DArray rain_ripple_texture;
+
 #endif
 
 vec4 normal_roughness_compatibility(vec4 p_normal_roughness) {

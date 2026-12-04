@@ -3232,6 +3232,24 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("lens_flare_set_occlusion_exceptions", "flare", "instances"), &RenderingServer::lens_flare_set_occlusion_exceptions);
 	ClassDB::bind_method(D_METHOD("lens_flare_set_fade", "flare", "distance_begin", "distance_end", "screen_edge", "angle_limit", "angle_fade"), &RenderingServer::lens_flare_set_fade);
 
+	/* RAIN (Asosdot) */
+
+	ClassDB::bind_method(D_METHOD("rain_create"), &RenderingServer::rain_create);
+	ClassDB::bind_method(D_METHOD("rain_set_weather", "rain", "intensity", "wetness", "puddles"), &RenderingServer::rain_set_weather);
+	ClassDB::bind_method(D_METHOD("rain_set_wind", "rain", "wind"), &RenderingServer::rain_set_wind);
+	ClassDB::bind_method(D_METHOD("rain_set_surface", "rain", "darkening", "gloss", "ripples", "streaks", "puddle_scale"), &RenderingServer::rain_set_surface);
+	ClassDB::bind_method(D_METHOD("rain_set_occlusion", "rain", "heightfield", "transform"), &RenderingServer::rain_set_occlusion);
+	ClassDB::bind_method(D_METHOD("rain_set_ripple_texture", "rain", "texture_array", "fps", "size"), &RenderingServer::rain_set_ripple_texture);
+	ClassDB::bind_method(D_METHOD("rain_set_flash", "rain", "energy", "color"), &RenderingServer::rain_set_flash);
+	ClassDB::bind_method(D_METHOD("rain_set_quality", "quality"), &RenderingServer::rain_set_quality);
+	ClassDB::bind_method(D_METHOD("rain_get_quality"), &RenderingServer::rain_get_quality);
+
+	BIND_ENUM_CONSTANT(RSE::RAIN_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::RAIN_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::RAIN_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::RAIN_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::RAIN_QUALITY_MAX);
+
 	BIND_ENUM_CONSTANT(RSE::LENS_FLARE_ELEMENT_GLOW);
 	BIND_ENUM_CONSTANT(RSE::LENS_FLARE_ELEMENT_DISC);
 	BIND_ENUM_CONSTANT(RSE::LENS_FLARE_ELEMENT_RING);
@@ -3261,6 +3279,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("scenario_set_fallback_environment", "scenario", "environment"), &RenderingServer::scenario_set_fallback_environment);
 	ClassDB::bind_method(D_METHOD("scenario_set_camera_attributes", "scenario", "effects"), &RenderingServer::scenario_set_camera_attributes);
 	ClassDB::bind_method(D_METHOD("scenario_set_compositor", "scenario", "compositor"), &RenderingServer::scenario_set_compositor);
+	ClassDB::bind_method(D_METHOD("scenario_set_rain", "scenario", "rain"), &RenderingServer::scenario_set_rain);
 
 	/* INSTANCE */
 
@@ -3328,6 +3347,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_USE_DYNAMIC_GI);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_IGNORE_OCCLUSION_CULLING);
+	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_RAIN_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_OFF);
@@ -3790,6 +3810,8 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_shape", PROPERTY_HINT_ENUM, "Box (Fast),Hexagon (Average),Circle (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
+	// Asosdot rain: the starting quality; games change it with rain_set_quality().
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rain/quality", PROPERTY_HINT_ENUM, "Low (Fastest),Medium,High,Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);

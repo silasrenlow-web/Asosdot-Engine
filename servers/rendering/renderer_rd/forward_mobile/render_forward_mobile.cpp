@@ -1062,6 +1062,9 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	float inverse_luminance_multiplier = 1.0 / rb->get_luminance_multiplier();
 	float sky_luminance_multiplier = 1.0 / 2.0; // Hardcoded since sky always uses LDR in the mobile renderer
 	float sky_brightness_multiplier = 1.0;
+	// Asosdot rain: a lightning flash lights up the sky and the background.
+	const float rain_flash = p_render_data->scene_data->rain.flash;
+	const float rain_sky_flash = 1.0f + rain_flash * 2.0f;
 
 	Color clear_color = p_default_bg_color;
 	bool load_color = false;
@@ -1122,6 +1125,13 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			}
 		}
 
+		if (rain_flash > 0.0f && (bg_mode == RSE::ENV_BG_CLEAR_COLOR || bg_mode == RSE::ENV_BG_COLOR)) {
+			const Color flash = p_render_data->scene_data->rain.flash_color * (rain_flash * 0.12f);
+			clear_color.r += flash.r;
+			clear_color.g += flash.g;
+			clear_color.b += flash.b;
+		}
+
 		// setup sky if used for ambient, reflections, or background
 		if (draw_sky || draw_sky_fog_only || (reflection_source == RSE::ENV_REFLECTION_SOURCE_BG && bg_mode == RSE::ENV_BG_SKY) || reflection_source == RSE::ENV_REFLECTION_SOURCE_SKY || ambient_source == RSE::ENV_AMBIENT_SOURCE_SKY) {
 			RENDER_TIMESTAMP("Setup Sky");
@@ -1142,7 +1152,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 			if (draw_sky || draw_sky_fog_only) {
 				// update sky half/quarter res buffers (if required)
-				sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier);
+				sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier * rain_sky_flash);
 			}
 			RD::get_singleton()->draw_command_end_label(); // Setup Sky
 		}
@@ -1279,7 +1289,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 			// Note, sky.setup should have been called up above and setup stuff we need.
 
-			sky.draw_sky(draw_list, rb, p_render_data->environment, framebuffer, time, inverse_luminance_multiplier, sky_brightness_multiplier);
+			sky.draw_sky(draw_list, rb, p_render_data->environment, framebuffer, time, inverse_luminance_multiplier, sky_brightness_multiplier * rain_sky_flash);
 
 			RD::get_singleton()->draw_command_end_label(); // Draw Sky
 		}

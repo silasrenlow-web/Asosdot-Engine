@@ -758,6 +758,18 @@ public:
 	virtual void lens_flare_set_occlusion_exceptions(RID p_flare, const TypedArray<RID> &p_instances) = 0;
 	virtual void lens_flare_set_fade(RID p_flare, float p_distance_begin, float p_distance_end, float p_screen_edge, float p_angle_limit, float p_angle_fade) = 0;
 
+	/* RAIN API (Asosdot) */
+
+	virtual RID rain_create() = 0;
+	virtual void rain_set_weather(RID p_rain, float p_intensity, float p_wetness, float p_puddles) = 0;
+	virtual void rain_set_wind(RID p_rain, const Vector3 &p_wind) = 0;
+	virtual void rain_set_surface(RID p_rain, float p_darkening, float p_gloss, float p_ripples, float p_streaks, float p_puddle_scale) = 0;
+	virtual void rain_set_occlusion(RID p_rain, RID p_heightfield, const Transform3D &p_transform) = 0;
+	virtual void rain_set_ripple_texture(RID p_rain, RID p_texture_array, float p_fps, float p_size) = 0;
+	virtual void rain_set_flash(RID p_rain, float p_energy, const Color &p_color) = 0;
+	virtual void rain_set_quality(RSE::RainQuality p_quality) = 0;
+	virtual RSE::RainQuality rain_get_quality() const = 0;
+
 	/* SCENARIO API */
 
 	virtual RID scenario_create() = 0;
@@ -766,6 +778,7 @@ public:
 	virtual void scenario_set_fallback_environment(RID p_scenario, RID p_environment) = 0;
 	virtual void scenario_set_camera_attributes(RID p_scenario, RID p_camera_attributes) = 0;
 	virtual void scenario_set_compositor(RID p_scenario, RID p_compositor) = 0;
+	virtual void scenario_set_rain(RID p_scenario, RID p_rain) = 0;
 
 	/* INSTANCING API */
 
@@ -1201,6 +1214,7 @@ VARIANT_ENUM_CAST_EXT(RSE::DOFBokehShape, RenderingServer::DOFBokehShape);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::LensFlareElementType, RenderingServer::LensFlareElementType);
 VARIANT_ENUM_CAST_EXT(RSE::LensFlareBlendMode, RenderingServer::LensFlareBlendMode);
+VARIANT_ENUM_CAST_EXT(RSE::RainQuality, RenderingServer::RainQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceFlags, RenderingServer::InstanceFlags);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowCastingSetting, RenderingServer::ShadowCastingSetting);

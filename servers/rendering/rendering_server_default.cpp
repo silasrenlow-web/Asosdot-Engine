@@ -245,6 +245,7 @@ void RenderingServerDefault::_init() {
 	RendererSceneCull *sr = memnew(RendererSceneCull);
 	RSG::camera_attributes = memnew(RendererCameraAttributes);
 	RSG::lens_flare = memnew(RendererLensFlare);
+	RSG::rain = memnew(RendererRain);
 	RSG::scene = sr;
 	RSG::rasterizer = RendererCompositor::create();
 	RSG::utilities = RSG::rasterizer->get_utilities();
@@ -274,6 +275,7 @@ void RenderingServerDefault::_finish() {
 	memdelete(RSG::scene);
 	memdelete(RSG::camera_attributes);
 	memdelete(RSG::lens_flare);
+	memdelete(RSG::rain);
 }
 
 void RenderingServerDefault::init() {

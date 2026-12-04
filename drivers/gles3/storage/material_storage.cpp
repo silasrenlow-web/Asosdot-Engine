@@ -1319,6 +1319,10 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth";
 		actions.renames["SSS_TRANSMITTANCE_BOOST"] = "transmittance_boost";
 		actions.renames["BACKLIGHT"] = "backlight";
+		// Asosdot rain: Forward+ only; here nothing is ever wet.
+		actions.renames["RAIN_INTENSITY"] = "0.0";
+		actions.renames["RAIN_WETNESS"] = "0.0";
+		actions.renames["RAIN_POROSITY"] = "rain_porosity";
 		actions.renames["AO"] = "ao";
 		actions.renames["AO_LIGHT_AFFECT"] = "ao_light_affect";
 		actions.renames["EMISSION"] = "emission";

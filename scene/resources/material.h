@@ -328,6 +328,14 @@ public:
 		DISTANCE_FADE_MAX
 	};
 
+	// Asosdot rain: what the rain of a Rain3D does to this material.
+	enum RainMode {
+		RAIN_MODE_SURFACE, // Gets wet: darker, glossier, puddles, ripples, rivulets.
+		RAIN_MODE_DISABLED, // Stays dry.
+		RAIN_MODE_GLASS, // A window: drops that sit, grow and run down.
+		RAIN_MODE_MAX
+	};
+
 	enum StencilMode {
 		STENCIL_MODE_DISABLED,
 		STENCIL_MODE_OUTLINE,
@@ -374,6 +382,7 @@ private:
 		uint64_t roughness_channel : Math::get_num_bits(TEXTURE_CHANNEL_MAX - 1);
 		uint64_t emission_op : Math::get_num_bits(EMISSION_OP_MAX - 1);
 		uint64_t distance_fade : Math::get_num_bits(DISTANCE_FADE_MAX - 1);
+		uint64_t rain_mode : Math::get_num_bits(RAIN_MODE_MAX - 1);
 
 		// stencil
 		uint64_t stencil_mode : Math::get_num_bits(STENCIL_MODE_MAX - 1);
@@ -438,6 +447,7 @@ private:
 		mk.grow = grow_enabled;
 		mk.proximity_fade = proximity_fade_enabled;
 		mk.distance_fade = distance_fade;
+		mk.rain_mode = rain_mode;
 		mk.emission_op = emission_op;
 		mk.alpha_antialiasing_mode = alpha_antialiasing_mode;
 		mk.orm = orm;
@@ -509,6 +519,12 @@ private:
 		StringName rim_texture_channel;
 		StringName heightmap_texture_channel;
 		StringName refraction_texture_channel;
+
+		StringName rain_porosity;
+		StringName rain_drop_size;
+		StringName rain_drop_amount;
+		StringName rain_drop_refraction;
+		StringName texture_rain_drops;
 
 		StringName texture_names[TEXTURE_MAX];
 
@@ -597,6 +613,15 @@ private:
 	DistanceFadeMode distance_fade = DISTANCE_FADE_DISABLED;
 	float distance_fade_max_distance = 0.0f;
 	float distance_fade_min_distance = 0.0f;
+
+	RainMode rain_mode = RAIN_MODE_SURFACE;
+	float rain_porosity = -1.0f;
+	float rain_drop_size = 1.0f;
+	float rain_drop_amount = 1.0f;
+	float rain_drop_refraction = 1.0f;
+	// The drops on glass texture, made once on first use (see _make_rain_drops_texture).
+	static Ref<Texture2D> rain_drops_texture;
+	static Ref<Texture2D> _get_rain_drops_texture();
 
 	BlendMode blend_mode = BLEND_MODE_MIX;
 	BlendMode detail_blend_mode = BLEND_MODE_MIX;
@@ -720,6 +745,17 @@ public:
 
 	void set_refraction(float p_refraction);
 	float get_refraction() const;
+
+	void set_rain_mode(RainMode p_mode);
+	RainMode get_rain_mode() const;
+	void set_rain_porosity(float p_porosity);
+	float get_rain_porosity() const;
+	void set_rain_drop_size(float p_size);
+	float get_rain_drop_size() const;
+	void set_rain_drop_amount(float p_amount);
+	float get_rain_drop_amount() const;
+	void set_rain_drop_refraction(float p_refraction);
+	float get_rain_drop_refraction() const;
 
 	void set_point_size(float p_point_size);
 	float get_point_size() const;
@@ -906,6 +942,7 @@ VARIANT_ENUM_CAST(BaseMaterial3D::BillboardMode)
 VARIANT_ENUM_CAST(BaseMaterial3D::TextureChannel)
 VARIANT_ENUM_CAST(BaseMaterial3D::EmissionOperator)
 VARIANT_ENUM_CAST(BaseMaterial3D::DistanceFadeMode)
+VARIANT_ENUM_CAST(BaseMaterial3D::RainMode)
 VARIANT_ENUM_CAST(BaseMaterial3D::StencilMode)
 VARIANT_ENUM_CAST(BaseMaterial3D::StencilFlags)
 VARIANT_ENUM_CAST(BaseMaterial3D::StencilCompare)
