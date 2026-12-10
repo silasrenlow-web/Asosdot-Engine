@@ -451,6 +451,9 @@ public:
 	virtual void particles_collision_set_attractor_attenuation(RID p_particles_collision, real_t p_curve) override;
 	virtual void particles_collision_set_field_texture(RID p_particles_collision, RID p_texture) override;
 	virtual void particles_collision_height_field_update(RID p_particles_collision) override;
+	// Asosdot rain: no height field texture to hand out here (the rain
+	// shaders then count everything as open sky, as before).
+	virtual RID particles_collision_get_heightfield_texture(RID p_particles_collision) const override { return RID(); }
 	virtual void particles_collision_set_height_field_resolution(RID p_particles_collision, RSE::ParticlesCollisionHeightfieldResolution p_resolution) override;
 	virtual AABB particles_collision_get_aabb(RID p_particles_collision) const override;
 	Vector3 particles_collision_get_extents(RID p_particles_collision) const;
