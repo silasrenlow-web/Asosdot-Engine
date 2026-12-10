@@ -14,6 +14,7 @@
 		- [b]Sound[/b]: light, medium and heavy rain crossfade with [member intensity], and the rain sounds muffled under a roof (found with physics rays, [member shelter_mask]).
 		- [b]Wetness[/b] builds up while it rains and dries after ([member wetness], [member puddles]); both are saved with the scene, so a game loaded mid-storm starts wet.
 		- [b]Quality[/b] is one setting for the whole game: [member ProjectSettings.rendering/rain/quality], changed at run time with [method RenderingServer.rain_set_quality] from a settings menu. It sets the drop count, the splashes, the height field and the detail of the wet surfaces.
+		[b]Note:[/b] In the editor the rain can be hidden while working on a scene: [b]View Rain[/b] in the 3D viewport's view menu. It hides the drops, splashes, distant rain and wet surfaces in the editor only, and never affects the running game.
 		[codeblock]
 		# A storm that rolls in, and a camera shake for close strikes.
 		@onready var rain: Rain3D = $Rain3D

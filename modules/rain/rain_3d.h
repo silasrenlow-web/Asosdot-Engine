@@ -45,14 +45,19 @@ class MeshInstance3D;
 class ParticleProcessMaterial;
 class ShaderMaterial;
 class Texture2DArray;
+class Texture2DRD;
 
 // Asosdot rain: rain for a whole scene from one node.
 //
 // - Falling drops (GPU particles, one streak each) around the camera, stopped
 //   by roofs and anything else drawn: a height field of the scene, seen from
-//   above, follows the camera.
+//   above, follows the camera. The drops, splashes and veil also read that
+//   field in their shaders and fade out under a roof, so rain never falls
+//   inside a room however it got there.
 // - Splashes and ripple rings where the drops land, on the exact surface hit.
 // - A veil of distant rain past the particles.
+// - In the editor, View Rain in the 3D viewport's view menu hides all of it
+//   (drops, splashes, veil, wet surfaces) while working on a scene.
 // - Wet surfaces on every material (darker, glossy, puddles with ripples,
 //   water running down walls), done by the renderer (RenderingServer rain).
 //   Under a roof stays dry, from the same height field.
@@ -175,6 +180,19 @@ private:
 	Ref<ShaderMaterial> splash_material;
 	Ref<ShaderMaterial> veil_material;
 	Ref<ShaderMaterial> bolt_material;
+	// The height field's texture, handed to the drop, splash and veil shaders
+	// so they can fade out under a roof instead of only being stopped by it.
+	Ref<Texture2DRD> occlusion_texture;
+	RID occlusion_texture_rid;
+	float occlusion_poll = 0.0;
+	// The editor's preview of wetness/puddles once it has rained a while. Kept
+	// apart from the exported properties, so looking at a scene in the editor
+	// never changes (or dirties) what is saved in it.
+	float editor_wetness = 0.0;
+	float editor_puddles = 0.0;
+	// View Rain in the 3D viewport's view menu (editors/3d/show_rain). Editor
+	// only: the running game never reads it.
+	bool editor_rain_shown = true;
 
 	struct Pulse {
 		float start = 0.0;
@@ -234,6 +252,8 @@ private:
 	void _apply_looks();
 	void _apply_wind(float p_gust);
 	void _update_anchor(bool p_force);
+	void _update_occlusion_uniforms(bool p_fetch_texture);
+	bool _editor_rain_hidden() const;
 	void _update_weather(float p_delta);
 	void _update_renderer();
 	void _update_audio();

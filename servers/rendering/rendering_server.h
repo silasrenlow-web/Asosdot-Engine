@@ -514,6 +514,10 @@ public:
 	virtual void particles_collision_set_field_texture(RID p_particles_collision, RID p_texture) = 0; // For SDF and vector field, heightfield is dynamic.
 
 	virtual void particles_collision_height_field_update(RID p_particles_collision) = 0; // For SDF and vector field.
+	// Asosdot rain: the height field as drawn from above (a depth texture,
+	// reversed depth: 1 is the top of the box), so rain can tell what is
+	// under a roof. Invalid until it has been drawn once.
+	virtual RID particles_collision_get_heightfield_texture(RID p_particles_collision) const = 0;
 
 	virtual void particles_collision_set_height_field_resolution(RID p_particles_collision, RSE::ParticlesCollisionHeightfieldResolution p_resolution) = 0; // For SDF and vector field.
 	virtual void particles_collision_set_height_field_mask(RID p_particles_collision, uint32_t p_heightfield_mask) = 0;

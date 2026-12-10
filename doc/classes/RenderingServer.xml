@@ -3182,6 +3182,13 @@
 				[b]Note:[/b] The equivalent nodes are [GPUParticlesCollision3D] and [GPUParticlesAttractor3D].
 			</description>
 		</method>
+		<method name="particles_collision_get_heightfield_texture" qualifiers="const">
+			<return type="RID" />
+			<param index="0" name="particles_collision" type="RID" />
+			<description>
+				Returns the texture the 3D GPU particle collision heightfield is drawn into: the scene seen from above, as reversed depth ([code]1.0[/code] is the top of the heightfield's box, [code]0.0[/code] the bottom), so a shader can tell what is under a roof. Returns an invalid [RID] until the heightfield has been drawn once, and for collisions that are not heightfields. The texture belongs to the heightfield: do not free it, and ask again after changing [member GPUParticlesCollisionHeightField3D.resolution], which makes a new one.
+			</description>
+		</method>
 		<method name="particles_collision_height_field_update">
 			<return type="void" />
 			<param index="0" name="particles_collision" type="RID" />

@@ -4746,6 +4746,26 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 			view_display_menu->get_popup()->set_item_checked(idx, current);
 
 		} break;
+		case VIEW_RAIN: {
+			int idx = view_display_menu->get_popup()->get_item_index(VIEW_RAIN);
+			bool current = !view_display_menu->get_popup()->is_item_checked(idx);
+			// Rain is one thing for the whole scene, not one per viewport, so
+			// the switch is an editor setting (Rain3D reads it) and every
+			// viewport's menu is kept showing the same state.
+			EditorSettings::get_singleton()->set_setting("editors/3d/show_rain", current);
+			if (spatial_editor) {
+				for (unsigned int i = 0; i < Node3DEditor::VIEWPORTS_COUNT; i++) {
+					Node3DEditorViewport *viewport = spatial_editor->get_editor_viewport(i);
+					if (viewport && viewport->view_display_menu) {
+						int item = viewport->view_display_menu->get_popup()->get_item_index(VIEW_RAIN);
+						if (item != -1) {
+							viewport->view_display_menu->get_popup()->set_item_checked(item, current);
+						}
+					}
+				}
+			}
+
+		} break;
 		case VIEW_TRANSFORM_GIZMO: {
 			int idx = view_display_menu->get_popup()->get_item_index(VIEW_TRANSFORM_GIZMO);
 			bool current = view_display_menu->get_popup()->is_item_checked(idx);
@@ -7054,6 +7074,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	if (!ClassDB::is_asosdot_class_group_yielded("lens_flare")) {
 		view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_lens_flares", TTRC("View Lens Flares")), VIEW_LENS_FLARES);
 	}
+	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_rain", TTRC("View Rain")), VIEW_RAIN);
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_transform_gizmo", TTRC("View Transform Gizmo")), VIEW_TRANSFORM_GIZMO);
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_grid_lines", TTRC("View Grid")), VIEW_GRID);
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_information", TTRC("View Information")), VIEW_INFORMATION);
@@ -7068,6 +7089,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	if (view_display_menu->get_popup()->get_item_index(VIEW_LENS_FLARES) != -1) {
 		view_display_menu->get_popup()->set_item_checked(view_display_menu->get_popup()->get_item_index(VIEW_LENS_FLARES), true);
 	}
+	view_display_menu->get_popup()->set_item_checked(view_display_menu->get_popup()->get_item_index(VIEW_RAIN), EDITOR_GET("editors/3d/show_rain"));
 	view_display_menu->get_popup()->set_item_checked(view_display_menu->get_popup()->get_item_index(VIEW_TRANSFORM_GIZMO), true);
 	view_display_menu->get_popup()->set_item_checked(view_display_menu->get_popup()->get_item_index(VIEW_GRID), true);
 

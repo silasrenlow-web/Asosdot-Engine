@@ -599,7 +599,7 @@ public:
 	virtual bool particles_collision_is_heightfield(RID p_particles_collision) const override;
 	RID particles_collision_get_heightfield_framebuffer(RID p_particles_collision) const;
 	// Asosdot rain: the drawn height field (invalid until it has been drawn once).
-	RID particles_collision_get_heightfield_texture(RID p_particles_collision) const;
+	virtual RID particles_collision_get_heightfield_texture(RID p_particles_collision) const override;
 	virtual uint32_t particles_collision_get_height_field_mask(RID p_particles_collision) const override;
 	virtual void particles_collision_set_height_field_mask(RID p_particles_collision, uint32_t p_heightfield_mask) override;
 	virtual uint32_t particles_collision_get_cull_mask(RID p_particles_collision) const override;

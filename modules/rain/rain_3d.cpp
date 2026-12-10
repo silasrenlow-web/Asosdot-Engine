@@ -52,6 +52,7 @@
 #include "scene/resources/mesh.h"
 #include "scene/resources/particle_process_material.h"
 #include "scene/resources/shader.h"
+#include "scene/resources/texture_rd.h"
 #include "servers/audio/audio_server.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -67,6 +68,7 @@
 
 #ifdef TOOLS_ENABLED
 #include "editor/scene/3d/node_3d_editor_plugin.h"
+#include "editor/settings/editor_settings.h"
 #endif
 
 Ref<Texture2DArray> Rain3D::builtin_streaks;
@@ -114,6 +116,15 @@ uniform float scatter_strength = 1.6;
 uniform float near_fade = 1.2;
 uniform float far_fade_start = 8.0;
 uniform float far_fade_end = 14.0;
+// The height field the drops collide with, so a drop under a roof (spawned
+// there, or the field a step behind the camera) is not drawn at all instead
+// of falling through the room. occlusion_origin.w is 0 until the field has
+// been drawn once: then everything counts as open sky. The test itself is
+// rain_exposure() from the renderer's wet surfaces, without the step out
+// along a normal (a drop has none).
+uniform sampler2D occlusion_texture : filter_linear, repeat_disable, hint_default_black;
+uniform vec4 occlusion_origin = vec4(0.0);
+uniform vec3 occlusion_extents = vec3(1.0);
 
 varying float v_alpha;
 varying float v_variant;
@@ -123,6 +134,24 @@ float hash11(float p) {
 	p *= p + 33.33;
 	p *= p + p;
 	return fract(p);
+}
+
+// How open to the sky a point is: 1 in the open, 0 under a roof.
+float rain_openness(vec3 p_world) {
+	if (occlusion_origin.w < 0.5) {
+		return 1.0;
+	}
+	vec3 uvw = (p_world - occlusion_origin.xyz) / (occlusion_extents * 2.0) + 0.5;
+	if (uvw.x <= 0.0 || uvw.x >= 1.0 || uvw.z <= 0.0 || uvw.z >= 1.0 || uvw.y >= 1.0 || uvw.y <= 0.0) {
+		return 1.0;
+	}
+	// Reversed depth from above: 1 is the top of the box.
+	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
+	// Fade to "open" towards the sides of the box, so the edge never shows.
+	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
+	return mix(1.0, open, smoothstep(0.0, 0.06, edge));
 }
 
 void vertex() {
@@ -150,7 +179,8 @@ void vertex() {
 	// Looking straight along a streak it would be a dot: it fades.
 	float along_view = smoothstep(0.05, 0.35, side_length);
 	float brightness = mix(0.45, 1.0, hash11(seed * 3.1));
-	v_alpha = near * far * along_view * brightness;
+	// Under a roof a drop is not drawn, however it got there.
+	v_alpha = near * far * along_view * brightness * rain_openness(centre);
 	v_variant = floor(hash11(seed * 5.3) * 7.999);
 }
 
@@ -191,6 +221,11 @@ uniform float emission_strength = 0.03;
 uniform float scatter_strength = 1.6;
 uniform float fade_start = 8.0;
 uniform float fade_end = 14.0;
+// The height field, as in the drop shader: a splash under a roof (the field
+// a step behind, a roof that moved) is not drawn.
+uniform sampler2D occlusion_texture : filter_linear, repeat_disable, hint_default_black;
+uniform vec4 occlusion_origin = vec4(0.0);
+uniform vec3 occlusion_extents = vec3(1.0);
 
 varying float v_alpha;
 varying float v_part;
@@ -201,6 +236,24 @@ float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
 	return fract(p.x * p.y);
+}
+
+// How open to the sky a point is: 1 in the open, 0 under a roof.
+float rain_openness(vec3 p_world) {
+	if (occlusion_origin.w < 0.5) {
+		return 1.0;
+	}
+	vec3 uvw = (p_world - occlusion_origin.xyz) / (occlusion_extents * 2.0) + 0.5;
+	if (uvw.x <= 0.0 || uvw.x >= 1.0 || uvw.z <= 0.0 || uvw.z >= 1.0 || uvw.y >= 1.0 || uvw.y <= 0.0) {
+		return 1.0;
+	}
+	// Reversed depth from above: 1 is the top of the box.
+	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
+	// Fade to "open" towards the sides of the box, so the edge never shows.
+	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
+	return mix(1.0, open, smoothstep(0.0, 0.06, edge));
 }
 
 void vertex() {
@@ -247,7 +300,9 @@ void vertex() {
 	}
 	VERTEX = (VIEW_MATRIX * vec4(world_position, 1.0)).xyz;
 	NORMAL = normalize((VIEW_MATRIX * vec4(to_camera, 0.0)).xyz);
-	v_alpha = alpha * shown;
+	// A splash on a roof is in the open; one under it is not drawn. The step
+	// up keeps the surface it landed on from sheltering it.
+	v_alpha = alpha * shown * rain_openness(centre + vec3(0.0, 0.05, 0.0));
 	v_part = part;
 	v_uv = UV;
 }
@@ -299,6 +354,13 @@ uniform float top = 18.0;
 uniform vec2 lean = vec2(0.0);
 uniform float emission_strength = 0.06;
 uniform float scatter_strength = 1.6;
+// The height field, as in the drop shader. The veil is only a cylinder
+// around the camera, so without this it rains and hazes inside every room:
+// each fragment now asks whether it is under a roof, and fades out there.
+// Seen through a window the veil outside is still in the open, and stays.
+uniform sampler2D occlusion_texture : filter_linear, repeat_disable, hint_default_black;
+uniform vec4 occlusion_origin = vec4(0.0);
+uniform vec3 occlusion_extents = vec3(1.0);
 
 varying vec3 v_world;
 
@@ -307,6 +369,24 @@ float hash11(float p) {
 	p *= p + 33.33;
 	p *= p + p;
 	return fract(p);
+}
+
+// How open to the sky a point is: 1 in the open, 0 under a roof.
+float rain_openness(vec3 p_world) {
+	if (occlusion_origin.w < 0.5) {
+		return 1.0;
+	}
+	vec3 uvw = (p_world - occlusion_origin.xyz) / (occlusion_extents * 2.0) + 0.5;
+	if (uvw.x <= 0.0 || uvw.x >= 1.0 || uvw.z <= 0.0 || uvw.z >= 1.0 || uvw.y >= 1.0 || uvw.y <= 0.0) {
+		return 1.0;
+	}
+	// Reversed depth from above: 1 is the top of the box.
+	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
+	// Fade to "open" towards the sides of the box, so the edge never shows.
+	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
+	return mix(1.0, open, smoothstep(0.0, 0.06, edge));
 }
 
 float streaks(vec2 p, float columns, float speed, float length_fraction, float seed) {
@@ -344,7 +424,7 @@ void fragment() {
 	// the streaks would smear); the particles fill the view there.
 	float view_fade = 1.0 - smoothstep(0.12, 0.45, abs(normalize(v_world - CAMERA_POSITION_WORLD).y));
 	ALBEDO = rain_color.rgb;
-	ALPHA = clamp((rain + haze) * opacity * height_fade * view_fade, 0.0, 1.0);
+	ALPHA = clamp((rain + haze) * opacity * height_fade * view_fade * rain_openness(v_world), 0.0, 1.0);
 	EMISSION = rain_color.rgb * emission_strength;
 	NORMAL = vec3(0.0, 0.0, 1.0);
 	ROUGHNESS = 1.0;
@@ -711,6 +791,13 @@ void Rain3D::_build() {
 	}
 	built = true;
 	const uint32_t own_layer = 1u << (rain_layer - 1);
+#ifdef TOOLS_ENABLED
+	// View Rain as it was left last time, from the first frame rather than
+	// the first poll.
+	if (Engine::get_singleton()->is_editor_hint()) {
+		editor_rain_shown = EDITOR_GET("editors/3d/show_rain");
+	}
+#endif
 
 	splashes = memnew(GPUParticles3D);
 	splashes->set_name("Splashes");
@@ -794,6 +881,17 @@ void Rain3D::_build() {
 		instance->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 		instance->set_gi_mode(GeometryInstance3D::GI_MODE_DISABLED);
 		instance->set_rain_wettable(false);
+	}
+
+	// The height field's texture for the shaders' roof test. It has no
+	// texture until the field is first drawn; until then the origin's w is 0
+	// and the shaders count everything as open sky.
+	occlusion_texture.instantiate();
+	ShaderMaterial *roof_tested[3] = { drop_material.ptr(), splash_material.ptr(), veil_material.ptr() };
+	for (ShaderMaterial *material : roof_tested) {
+		material->set_shader_parameter("occlusion_texture", occlusion_texture);
+		material->set_shader_parameter("occlusion_origin", Vector4());
+		material->set_shader_parameter("occlusion_extents", Vector3(1, 1, 1));
 	}
 
 	flash_light = memnew(DirectionalLight3D);
@@ -972,6 +1070,11 @@ void Rain3D::_update_anchor(bool p_force) {
 	if (p_force || !height_field->get_global_position().is_equal_approx(snapped)) {
 		height_field->set_global_transform(Transform3D(Basis(), snapped));
 		RS::get_singleton()->rain_set_occlusion(rain, height_field->get_base(), height_field->get_global_transform());
+		// The shaders' roof test follows the field. Asking the renderer for
+		// the texture waits for it, so that only happens when forced (the
+		// quality, and so the resolution, just changed) or while there is
+		// no texture yet; a snap only moves the box.
+		_update_occlusion_uniforms(p_force);
 	}
 
 	if (jumped || !have_anchor) {
@@ -980,6 +1083,46 @@ void Rain3D::_update_anchor(bool p_force) {
 		splashes->set_emitting(false);
 	}
 	have_anchor = true;
+}
+
+void Rain3D::_update_occlusion_uniforms(bool p_fetch_texture) {
+	if (!built) {
+		return;
+	}
+	if (p_fetch_texture) {
+		const RID texture = RS::get_singleton()->particles_collision_get_heightfield_texture(height_field->get_base());
+		if (texture != occlusion_texture_rid) {
+			occlusion_texture_rid = texture;
+			// An invalid RID clears it: the old texture is gone (a new
+			// resolution makes a new one) and must not be sampled. Clearing
+			// frees the wrapper the materials were given, so they are handed
+			// it again below and pick up a placeholder until the new field
+			// is drawn. A valid texture replaces the placeholder's contents
+			// in place, so the materials need no telling then.
+			occlusion_texture->set_texture_rd_rid(texture);
+			if (texture.is_null()) {
+				ShaderMaterial *roof_tested[3] = { drop_material.ptr(), splash_material.ptr(), veil_material.ptr() };
+				for (ShaderMaterial *material : roof_tested) {
+					material->set_shader_parameter("occlusion_texture", occlusion_texture);
+				}
+			}
+		}
+	}
+	// The field is never turned or scaled (see _update_anchor), so its box is
+	// its size halved around where it sits, as the renderer works it out for
+	// the wet surfaces.
+	const Vector3 origin = height_field->get_global_position();
+	const Vector3 extents = height_field->get_size() * 0.5;
+	const Vector4 origin_uniform(origin.x, origin.y, origin.z, occlusion_texture_rid.is_valid() ? 1.0 : 0.0);
+	ShaderMaterial *roof_tested[3] = { drop_material.ptr(), splash_material.ptr(), veil_material.ptr() };
+	for (ShaderMaterial *material : roof_tested) {
+		material->set_shader_parameter("occlusion_origin", origin_uniform);
+		material->set_shader_parameter("occlusion_extents", extents);
+	}
+}
+
+bool Rain3D::_editor_rain_hidden() const {
+	return !editor_rain_shown && !_is_running_game();
 }
 
 void Rain3D::_update_weather(float p_delta) {
@@ -998,10 +1141,11 @@ void Rain3D::_update_weather(float p_delta) {
 	const float wet_target = max_wetness * MIN(1.0f, rain_now * 2.0f);
 	const float puddle_target = max_puddles * rain_now;
 	if (!_is_running_game()) {
-		// The editor shows how it looks once it has rained a while (and the
-		// scene is saved that way, so the game starts like that too).
-		wetness = wet_target;
-		puddles = puddle_target;
+		// The editor shows how it looks once it has rained a while, in shadow
+		// values: the exported wetness and puddles are the game's to set, and
+		// looking at a scene must not change or dirty what is saved in it.
+		editor_wetness = wet_target;
+		editor_puddles = puddle_target;
 		return;
 	}
 	if (wet_target > wetness) {
@@ -1020,9 +1164,16 @@ void Rain3D::_update_renderer() {
 	if (!built) {
 		return;
 	}
-	const bool shown = is_inside_tree() && is_visible_in_tree();
+	// View Rain off in the editor: no drops, splashes, veil, bolt or wet
+	// surfaces there, however hard the scene says it is raining. The game
+	// never reads that switch.
+	const bool editor_hidden = _editor_rain_hidden();
+	const bool shown = is_inside_tree() && is_visible_in_tree() && !editor_hidden;
 	const float rain_now = shown ? get_effective_intensity() : 0.0;
-	RS::get_singleton()->rain_set_weather(rain, rain_now, shown ? wetness : 0.0, shown ? puddles : 0.0);
+	// In the editor the wetness preview is the shadow values (see
+	// _update_weather), unless the game sets wetness itself.
+	const bool preview = !_is_running_game() && wetness_follows_rain;
+	RS::get_singleton()->rain_set_weather(rain, rain_now, shown ? (preview ? editor_wetness : wetness) : 0.0, shown ? (preview ? editor_puddles : puddles) : 0.0);
 	RS::get_singleton()->rain_set_wind(rain, wind_velocity);
 	RS::get_singleton()->rain_set_surface(rain, surface_darkening, surface_gloss, surface_ripples, surface_streaks, 1.0 / MAX(puddle_size, 0.1f));
 
@@ -1036,6 +1187,16 @@ void Rain3D::_update_renderer() {
 	}
 	veil->set_visible(distant_rain && active);
 	veil_material->set_shader_parameter("opacity", distant_rain_opacity * MIN(1.0f, rain_now * 1.5f));
+	// Hiding the nodes as well as stopping them: drops already in the air
+	// would otherwise finish falling after View Rain is switched off. The
+	// bolt and the flash light are only ever hidden here; showing them is
+	// the lightning's business.
+	drops->set_visible(!editor_hidden);
+	splashes->set_visible(!editor_hidden);
+	if (editor_hidden) {
+		bolt->set_visible(false);
+		flash_light->set_visible(false);
+	}
 }
 
 #ifndef PHYSICS_3D_DISABLED
@@ -1329,7 +1490,8 @@ void Rain3D::_make_bolt(const Vector3 &p_direction, float p_distance) {
 }
 
 void Rain3D::_set_flash(float p_level) {
-	const float amount = p_level * flash_strength;
+	// View Rain off in the editor: no flash either, even from the button.
+	const float amount = _editor_rain_hidden() ? 0.0f : p_level * flash_strength;
 	// Under a roof less of the sky's flash reaches the player.
 	RS::get_singleton()->rain_set_flash(rain, amount * (1.0f - 0.5f * shelter), lightning_color);
 	const bool use_light = lightning_light && applied_quality >= RSE::RAIN_QUALITY_MEDIUM && amount > 0.002f;
@@ -1524,9 +1686,26 @@ void Rain3D::_notification(int p_what) {
 					if (setting != (int)RS::get_singleton()->rain_get_quality()) {
 						RS::get_singleton()->rain_set_quality((RSE::RainQuality)CLAMP(setting, 0, (int)RSE::RAIN_QUALITY_MAX - 1));
 					}
+					// View Rain in the 3D viewport's view menu.
+					const bool show_rain = EDITOR_GET("editors/3d/show_rain");
+					if (show_rain != editor_rain_shown) {
+						editor_rain_shown = show_rain;
+						_update_renderer();
+						_update_audio();
+					}
 				}
 			}
 #endif
+			// The height field has no texture until it is first drawn (and a
+			// new resolution makes a new one): keep asking, a couple of times
+			// a second, until the shaders have one to test roofs with.
+			if (occlusion_texture_rid.is_null()) {
+				occlusion_poll -= delta;
+				if (occlusion_poll <= 0.0f) {
+					occlusion_poll = 0.5;
+					_update_occlusion_uniforms(true);
+				}
+			}
 			if ((int)RS::get_singleton()->rain_get_quality() != applied_quality) {
 				_apply_quality();
 			}
