@@ -669,7 +669,6 @@ Ref<ArrayMesh> MeshPainter::commit_mesh(bool p_generate_lods) {
 
 		// The union of what the slot's source surfaces carry.
 		uint64_t any = 0;
-		uint64_t all = ~uint64_t(0);
 		bool eight_bones = false;
 		int custom_format[CUSTOM_CHANNELS];
 		for (int c = 0; c < CUSTOM_CHANNELS; c++) {
@@ -678,7 +677,6 @@ Ref<ArrayMesh> MeshPainter::commit_mesh(bool p_generate_lods) {
 		for (const int src : slot_sources) {
 			const uint64_t format = sources[src].format;
 			any |= format;
-			all &= format;
 			eight_bones = eight_bones || (format & Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
 			for (int c = 0; c < CUSTOM_CHANNELS; c++) {
 				const int cf = (format & (Mesh::ARRAY_FORMAT_CUSTOM0 << c)) ? int((format >> (Mesh::ARRAY_FORMAT_CUSTOM_BASE + c * Mesh::ARRAY_FORMAT_CUSTOM_BITS)) & Mesh::ARRAY_FORMAT_CUSTOM_MASK) : -1;

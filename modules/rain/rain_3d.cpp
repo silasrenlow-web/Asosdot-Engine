@@ -146,8 +146,8 @@ float rain_openness(vec3 p_world) {
 		return 1.0;
 	}
 	// Reversed depth from above: 1 is the top of the box.
-	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
-	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float roof_top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (roof_top - uvw.y) * occlusion_extents.y * 2.0;
 	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
 	// Fade to "open" towards the sides of the box, so the edge never shows.
 	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
@@ -248,8 +248,8 @@ float rain_openness(vec3 p_world) {
 		return 1.0;
 	}
 	// Reversed depth from above: 1 is the top of the box.
-	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
-	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float roof_top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (roof_top - uvw.y) * occlusion_extents.y * 2.0;
 	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
 	// Fade to "open" towards the sides of the box, so the edge never shows.
 	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
@@ -381,8 +381,8 @@ float rain_openness(vec3 p_world) {
 		return 1.0;
 	}
 	// Reversed depth from above: 1 is the top of the box.
-	float top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
-	float above_metres = (top - uvw.y) * occlusion_extents.y * 2.0;
+	float roof_top = textureLod(occlusion_texture, uvw.xz, 0.0).r;
+	float above_metres = (roof_top - uvw.y) * occlusion_extents.y * 2.0;
 	float open = 1.0 - smoothstep(0.06, 0.3, above_metres);
 	// Fade to "open" towards the sides of the box, so the edge never shows.
 	float edge = min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z));
