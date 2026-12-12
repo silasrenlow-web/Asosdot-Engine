@@ -1569,7 +1569,7 @@ public:
 	} _interpolation_data;
 
 	// Frees what has to go before the renderer's storage does.
-	virtual void finalize() override;
+	virtual void finalize();
 
 	RendererSceneCull();
 	virtual ~RendererSceneCull();
