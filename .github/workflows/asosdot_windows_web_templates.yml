@@ -1,0 +1,131 @@
+# Asosdot: Windows and Web export templates, built by hand on GitHub's free runners (this repository is
+# public). Companion of asosdot_macos_templates.yml. Start it from the Actions tab or with
+#   gh workflow run asosdot_windows_web_templates.yml --ref main
+# Every artifact already has the name the editor looks for in
+# %APPDATA%/Asosdot/export_templates/asosdot.1.0.stable, so installing is a plain copy.
+#
+# No dev_mode here: dev_mode turns every compiler warning into an error, which suits upstream's CI but
+# has failed Asosdot builds on code that is fine (unused variables, a single `override`).
+name: 🏁🌐 Asosdot Windows and Web export templates
+on:
+  workflow_dispatch:
+
+env:
+  PYTHONIOENCODING: utf8
+  SCONS_CACHE_MSVC_CONFIG: true
+  EM_VERSION: 4.0.11
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    name: Windows ${{ matrix.target }} (x86_64, Direct3D 12)
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template_release, template_debug]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Restore build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: asosdot-windows-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      # No fallback here: a template without Direct3D 12 would be silently different from the editor.
+      - name: Download Direct3D 12 SDK components
+        shell: sh
+        run: python ./misc/scripts/install_d3d12_sdk_windows.py
+
+      - name: Compilation
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: arch=x86_64 d3d12=yes debug_symbols=no --keep-going
+          platform: windows
+          target: ${{ matrix.target }}
+
+      - name: Save build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: asosdot-windows-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: Name the files as the editor expects
+        shell: bash
+        run: |
+          kind="${{ matrix.target == 'template_release' && 'release' || 'debug' }}"
+          mkdir out
+          cp "bin/asosdot.windows.${{ matrix.target }}.x86_64.exe" "out/windows_${kind}_x86_64.exe"
+          cp "bin/asosdot.windows.${{ matrix.target }}.x86_64.console.exe" "out/windows_${kind}_x86_64_console.exe"
+          "out/windows_${kind}_x86_64_console.exe" --version
+          ls -l out
+
+      - name: Upload templates
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: asosdot-windows-${{ matrix.target }}
+          path: out/*
+
+  web:
+    runs-on: ubuntu-24.04
+    name: Web ${{ matrix.target }} (wasm32, no threads)
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template_release, template_debug]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Emscripten
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: ${{ env.EM_VERSION }}
+          no-cache: true
+
+      - name: Restore build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: asosdot-web-nothreads-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Compilation
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: threads=no arch=wasm32 debug_symbols=no use_closure_compiler=${{ matrix.target == 'template_release' && 'yes' || 'no' }} --keep-going
+          platform: web
+          target: ${{ matrix.target }}
+
+      - name: Save build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: asosdot-web-nothreads-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: Name the file as the editor expects
+        run: |
+          kind="${{ matrix.target == 'template_release' && 'release' || 'debug' }}"
+          mkdir out
+          cp bin/*.web.${{ matrix.target }}.wasm32.nothreads.zip "out/web_nothreads_${kind}.zip"
+          ls -l out
+
+      - name: Upload templates
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: asosdot-web-${{ matrix.target }}
+          path: out/*
