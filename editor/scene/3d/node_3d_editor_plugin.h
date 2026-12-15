@@ -181,6 +181,7 @@ class Node3DEditorViewport : public Control {
 		// Asosdot's own entries go last, so Godot's keep the numbers Godot 4.7 saves in a
 		// scene's editor state, such as the display mode.
 		VIEW_LENS_FLARES,
+		VIEW_RAIN,
 		VIEW_MAX
 	};
 

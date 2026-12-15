@@ -34,6 +34,7 @@
 		[/codeblock]
 		[b]Note:[/b] Only one [Rain3D] per [World3D] makes surfaces wet (the last one that entered it). Its own meshes live on render layer [member rain_layer] (20 by default): meshes on that layer do not stop the rain, and a camera must see that layer to see the rain.
 		[b]Note:[/b] The built-in thunder is CC-BY 3.0: a game that uses it must credit it, for example: Thunder sounds: "Thunder" by Jerimee (https://opengameart.org/content/thunder), licensed CC-BY 3.0. The rain sounds are CC0, and the streak, splash and ripple textures are made by the engine. See [code]modules/rain/assets/CREDITS.md[/code].
+		Nothing of the rain is drawn under a roof, including a ceiling that is a single sheet facing down. In the editor, [b]View Rain3D[/b] in the 3D viewport's Perspective menu hides it all while you work; the game is not affected.
 	</description>
 	<tutorials>
 	</tutorials>

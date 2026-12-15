@@ -3182,6 +3182,13 @@
 				[b]Note:[/b] The equivalent nodes are [GPUParticlesCollision3D] and [GPUParticlesAttractor3D].
 			</description>
 		</method>
+		<method name="particles_collision_get_height_field_texture">
+			<return type="RID" />
+			<param index="0" name="particles_collision" type="RID" />
+			<description>
+				Returns a height field collider's depth, seen from above, as a texture that materials can sample: 1 is the top of its box, 0 the bottom or nothing. Returns an empty [RID] until the field has been drawn once, and the texture is replaced when the field's size or resolution changes.
+			</description>
+		</method>
 		<method name="particles_collision_height_field_update">
 			<return type="void" />
 			<param index="0" name="particles_collision" type="RID" />

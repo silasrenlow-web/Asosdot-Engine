@@ -290,6 +290,7 @@ private:
 		GLuint field_texture = 0;
 		GLuint heightfield_texture = 0;
 		GLuint heightfield_fb = 0;
+		RID heightfield_material_texture; // Asosdot rain: a texture RID over the depth.
 		Size2i heightfield_fb_size;
 		uint32_t heightfield_mask = (1 << 20) - 1;
 
@@ -305,6 +306,7 @@ private:
 	};
 
 	mutable RID_Owner<ParticlesCollision, true> particles_collision_owner;
+	void _free_height_field_material_texture(ParticlesCollision *p_collision);
 
 	mutable RID_Owner<ParticlesCollisionInstance> particles_collision_instance_owner;
 
@@ -456,6 +458,7 @@ public:
 	Vector3 particles_collision_get_extents(RID p_particles_collision) const;
 	virtual bool particles_collision_is_heightfield(RID p_particles_collision) const override;
 	GLuint particles_collision_get_heightfield_framebuffer(RID p_particles_collision) const;
+	virtual RID particles_collision_get_height_field_texture(RID p_particles_collision) override;
 	virtual uint32_t particles_collision_get_height_field_mask(RID p_particles_collision) const override;
 	virtual void particles_collision_set_height_field_mask(RID p_particles_collision, uint32_t p_heightfield_mask) override;
 	virtual uint32_t particles_collision_get_cull_mask(RID p_particles_collision) const override;

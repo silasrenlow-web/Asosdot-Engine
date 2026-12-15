@@ -4737,6 +4737,17 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 			view_display_menu->get_popup()->set_item_checked(idx, current);
 
 		} break;
+		case VIEW_RAIN: {
+			const int idx = view_display_menu->get_popup()->get_item_index(VIEW_RAIN);
+			const bool shown = !view_display_menu->get_popup()->is_item_checked(idx);
+			// Rain is the whole scene's, not one view's: an editor setting that
+			// Rain3D reads, with every viewport's menu showing the same.
+			EditorSettings::get_singleton()->set_setting("editors/3d/show_rain", shown);
+			for (uint32_t i = 0; i < Node3DEditor::VIEWPORTS_COUNT; i++) {
+				PopupMenu *popup = spatial_editor->get_editor_viewport(i)->view_display_menu->get_popup();
+				popup->set_item_checked(popup->get_item_index(VIEW_RAIN), shown);
+			}
+		} break;
 		case VIEW_LENS_FLARES: {
 			int idx = view_display_menu->get_popup()->get_item_index(VIEW_LENS_FLARES);
 			bool current = !view_display_menu->get_popup()->is_item_checked(idx);
@@ -7053,6 +7064,10 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_gizmos", TTRC("View Gizmos")), VIEW_GIZMOS);
 	if (!ClassDB::is_asosdot_class_group_yielded("lens_flare")) {
 		view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_lens_flares", TTRC("View Lens Flares")), VIEW_LENS_FLARES);
+	}
+	if (ClassDB::class_exists("Rain3D")) {
+		view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_rain", TTRC("View Rain3D")), VIEW_RAIN);
+		view_display_menu->get_popup()->set_item_checked(view_display_menu->get_popup()->get_item_index(VIEW_RAIN), EDITOR_GET("editors/3d/show_rain"));
 	}
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_transform_gizmo", TTRC("View Transform Gizmo")), VIEW_TRANSFORM_GIZMO);
 	view_display_menu->get_popup()->add_check_shortcut(ED_SHORTCUT("spatial_editor/view_grid_lines", TTRC("View Grid")), VIEW_GRID);

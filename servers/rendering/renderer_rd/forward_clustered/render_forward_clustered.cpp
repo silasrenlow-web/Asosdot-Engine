@@ -295,6 +295,12 @@ bool RenderForwardClustered::free(RID p_rid) {
 }
 
 void RenderForwardClustered::update() {
+	// Asosdot: passes outside a scene render (particle height fields, material
+	// bakes) take a uniform buffer slot too. Without a new start every frame, a
+	// frame that draws no 3D scene takes one more for good, each with its own
+	// uniform set, until Direct3D 12's descriptor heap is full.
+	scene_state.used_uniform_buffer_count = 0;
+
 	RendererSceneRenderRD::update();
 	_update_global_pipeline_data_requirements_from_project();
 	_update_global_pipeline_data_requirements_from_light_storage();
@@ -3223,7 +3229,7 @@ void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_end_label();
 }
 
-void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances, bool p_two_sided) {
 	RENDER_TIMESTAMP("Setup GPUParticlesCollisionHeightField3D");
 
 	RD::get_singleton()->draw_command_begin_label("Render Collider Heightfield");
@@ -3267,6 +3273,11 @@ void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, con
 		//regular forward for now
 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), false, pass_mode, 0, true, false, rp_uniform_set);
 		_render_list_with_draw_list(&render_list_params, p_fb, RD::DRAW_CLEAR_ALL);
+		if (p_two_sided) {
+			// Again for the faces turned away, onto the same depth.
+			render_list_params.reverse_cull = true;
+			_render_list_with_draw_list(&render_list_params, p_fb);
+		}
 	}
 	RD::get_singleton()->draw_command_end_label();
 }

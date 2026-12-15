@@ -51,6 +51,7 @@
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/ltc_lut.gen.h"
+#include "servers/rendering/storage/rain_storage.h"
 
 RasterizerSceneGLES3 *RasterizerSceneGLES3::singleton = nullptr;
 
@@ -4095,6 +4096,13 @@ void RasterizerSceneGLES3::render_particle_collider_heightfield(RID p_collider, 
 	RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), false, 31, false);
 
 	_render_list_template<PASS_MODE_SHADOW>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size());
+
+	// Asosdot rain: a second time for the faces turned away, so a ceiling that
+	// is one sheet facing down is still a roof.
+	if (RendererRain::get_singleton() && RendererRain::get_singleton()->is_occlusion(p_collider)) {
+		render_list_params.reverse_cull = true;
+		_render_list_template<PASS_MODE_SHADOW>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size());
+	}
 
 	glColorMask(1, 1, 1, 1);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);

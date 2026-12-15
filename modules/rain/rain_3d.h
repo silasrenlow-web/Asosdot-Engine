@@ -212,6 +212,10 @@ private:
 	bool have_anchor = false;
 	Vector3 wind_velocity;
 	float time = 0.0;
+	// The height field as a texture, once it has been drawn.
+	RID roof_texture;
+	// View Rain3D in the 3D viewport's Perspective menu.
+	bool editor_shown = true;
 	float wind_timer = 0.0;
 	float fade_target = -1.0;
 	float fade_speed = 0.0;
@@ -234,6 +238,9 @@ private:
 	void _apply_looks();
 	void _apply_wind(float p_gust);
 	void _update_anchor(bool p_force);
+	void _update_roof_box();
+	void _set_roof_texture(RID p_texture);
+	bool _is_hidden_in_editor() const;
 	void _update_weather(float p_delta);
 	void _update_renderer();
 	void _update_audio();

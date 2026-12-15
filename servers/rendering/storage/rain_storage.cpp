@@ -91,6 +91,16 @@ void RendererRain::rain_set_occlusion(RID p_rain, RID p_heightfield, const Trans
 	rain->occlusion_transform = p_transform;
 }
 
+bool RendererRain::is_occlusion(RID p_heightfield) const {
+	for (const RID &rid : rain_owner.get_owned_list()) {
+		const Rain *rain = rain_owner.get_or_null(rid);
+		if (rain && rain->occlusion == p_heightfield) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void RendererRain::rain_set_ripple_texture(RID p_rain, RID p_texture_array, float p_fps, float p_size) {
 	Rain *rain = rain_owner.get_or_null(p_rain);
 	ERR_FAIL_NULL(rain);

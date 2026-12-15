@@ -1841,7 +1841,7 @@ void RenderForwardMobile::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffe
 	// we don't do SDFGI in low end..
 }
 
-void RenderForwardMobile::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+void RenderForwardMobile::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances, bool p_two_sided) {
 	RENDER_TIMESTAMP("Setup GPUParticlesCollisionHeightField3D");
 
 	RD::get_singleton()->draw_command_begin_label("Render Collider Heightfield");
@@ -1881,7 +1881,13 @@ void RenderForwardMobile::_render_particle_collider_heightfield(RID p_fb, const 
 	{
 		//regular forward for now
 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), false, pass_mode, rp_uniform_set, scene_shader.default_specialization);
-		_render_list_with_draw_list(&render_list_params, p_fb);
+		// The rain's field is cleared first, as in Forward+.
+		_render_list_with_draw_list(&render_list_params, p_fb, p_two_sided ? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_ALL) : BitField<RD::DrawFlags>(RD::DRAW_DEFAULT_ALL));
+		if (p_two_sided) {
+			// Again for the faces turned away, onto the same depth.
+			render_list_params.reverse_cull = true;
+			_render_list_with_draw_list(&render_list_params, p_fb);
+		}
 	}
 	RD::get_singleton()->draw_command_end_label();
 }

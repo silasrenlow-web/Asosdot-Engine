@@ -1859,9 +1859,32 @@ void ParticlesStorage::particles_collision_initialize(RID p_rid) {
 	particles_collision_owner.initialize_rid(p_rid, ParticlesCollision());
 }
 
+// Asosdot rain: has to go before the depth texture it looks at.
+void ParticlesStorage::_free_height_field_material_texture(ParticlesCollision *p_collision) {
+	if (p_collision->heightfield_material_texture.is_valid()) {
+		RendererRD::TextureStorage::get_singleton()->texture_free(p_collision->heightfield_material_texture);
+		p_collision->heightfield_material_texture = RID();
+	}
+}
+
+RID ParticlesStorage::particles_collision_get_height_field_texture(RID p_particles_collision) {
+	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
+	ERR_FAIL_NULL_V(particles_collision, RID());
+	if (particles_collision->heightfield_texture.is_null()) {
+		return RID();
+	}
+	if (particles_collision->heightfield_material_texture.is_null()) {
+		RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+		particles_collision->heightfield_material_texture = texture_storage->texture_allocate();
+		texture_storage->texture_rd_initialize(particles_collision->heightfield_material_texture, particles_collision->heightfield_texture);
+	}
+	return particles_collision->heightfield_material_texture;
+}
+
 void ParticlesStorage::particles_collision_free(RID p_rid) {
 	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_rid);
 
+	_free_height_field_material_texture(particles_collision);
 	if (particles_collision->heightfield_texture.is_valid()) {
 		RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
 	}
@@ -1912,6 +1935,7 @@ void ParticlesStorage::particles_collision_set_collision_type(RID p_particles_co
 		return;
 	}
 
+	_free_height_field_material_texture(particles_collision);
 	if (particles_collision->heightfield_texture.is_valid()) {
 		RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
 		particles_collision->heightfield_texture = RID();
@@ -2006,6 +2030,7 @@ void ParticlesStorage::particles_collision_set_height_field_resolution(RID p_par
 
 	particles_collision->heightfield_resolution = p_resolution;
 
+	_free_height_field_material_texture(particles_collision);
 	if (particles_collision->heightfield_texture.is_valid()) {
 		RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
 		particles_collision->heightfield_texture = RID();

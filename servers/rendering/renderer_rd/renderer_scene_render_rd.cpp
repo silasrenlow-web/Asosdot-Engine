@@ -46,6 +46,7 @@
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/shader_include_db.h"
 #include "servers/rendering/storage/camera_attributes_storage.h"
+#include "servers/rendering/storage/rain_storage.h"
 
 void get_vogel_disk(float *r_kernel, int p_sample_count) {
 	const float golden_angle = 2.4;
@@ -2054,7 +2055,9 @@ void RendererSceneRenderRD::render_particle_collider_heightfield(RID p_collider,
 
 	RID fb = particles_storage->particles_collision_get_heightfield_framebuffer(p_collider);
 
-	_render_particle_collider_heightfield(fb, cam_xform, cm, p_instances);
+	// Asosdot rain: what keeps rain out from above may face down.
+	const bool two_sided = RendererRain::get_singleton() && RendererRain::get_singleton()->is_occlusion(p_collider);
+	_render_particle_collider_heightfield(fb, cam_xform, cm, p_instances, two_sided);
 }
 
 bool RendererSceneRenderRD::free(RID p_rid) {

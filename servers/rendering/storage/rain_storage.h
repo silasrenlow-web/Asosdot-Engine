@@ -110,6 +110,9 @@ public:
 	// p_radius texels. Renderers make a texture of it once.
 	static Vector<uint8_t> make_ripple_map(int p_size = 512, int p_radius = 48);
 
+	// Whether a particles collision height field is some rain's view of the roofs.
+	bool is_occlusion(RID p_heightfield) const;
+
 	// Renderer side. Null for an invalid or freed rain.
 	const Rain *rain_get(RID p_rain) const { return rain_owner.get_or_null(p_rain); }
 };
