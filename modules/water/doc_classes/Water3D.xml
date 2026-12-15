@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Water3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A box of water that can be seen, touched, floated in, drained and filled.
+	</brief_description>
+	<description>
+		Water filling a box of [member size] from its floor up to [member water_level]. The node's origin is the middle of the box; rotate it around Y only, water lies level.
+		It draws its surface (waves, fine ripples, refraction, reflections of what is on screen, colour that deepens with depth, foam at the edges, caustics on what is below) and, for a camera inside it, the view from under water. It works with every renderer.
+		Bodies and areas in the water are reported with [signal body_entered] and the other signals. Static bodies, such as the floor and the walls of the pool, are left out. [RigidBody3D]s and [PhysicalBone3D]s float, drift and slow down; a body moves as if it had [member buoyancy], or the number in its [code]water_buoyancy[/code] metadata. A body that moves at the surface leaves rings, and one that falls in splashes. Characters are not pushed: ask [method get_submersion] and move them yourself.
+		[method drain], [method fill] and [method set_level_over_time] move the level over time. [WaterDrain3D] nodes placed as children give the water points to run into.
+		[codeblocks]
+		[gdscript]
+		$Water.body_entered.connect(func(body): print(body.name, " got wet"))
+		$Water.drain_finished.connect(open_the_door)
+		$Water.drain(8.0) # Empty in 8 seconds.
+		[/gdscript]
+		[/codeblocks]
+		How much it costs is set for the whole game by [code]rendering/water/quality[/code], or at run time by [method set_quality]: Medium traces shorter reflections and leaves shadows off the water. Low also never reads the screen: it has no refraction, screen-space reflections or caustics, and costs much less on a weak GPU.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_ripple">
+			<return type="void" />
+			<param index="0" name="global_position" type="Vector3" />
+			<param index="1" name="strength" type="float" default="0.04" />
+			<param index="2" name="radius" type="float" default="0.25" />
+			<description>
+				Pushes the surface down at a point, sending a ring out from it. [param strength] is the depth of the push in meters.
+			</description>
+		</method>
+		<method name="drain">
+			<return type="void" />
+			<param index="0" name="duration" type="float" default="-1.0" />
+			<param index="1" name="to_level" type="float" default="0.0" />
+			<description>
+				Lowers [member water_level] to [param to_level] over [param duration] seconds. A negative duration uses [member drain_duration]; zero empties at once. Does nothing if the level is already that low.
+			</description>
+		</method>
+		<method name="fill">
+			<return type="void" />
+			<param index="0" name="duration" type="float" default="-1.0" />
+			<param index="1" name="to_level" type="float" default="1.0" />
+			<description>
+				Raises [member water_level] to [param to_level] over [param duration] seconds. A negative duration uses [member fill_duration].
+			</description>
+		</method>
+		<method name="get_areas_in_water" qualifiers="const">
+			<return type="Node3D[]" />
+			<description>
+				The [Area3D]s that overlap the water now.
+			</description>
+		</method>
+		<method name="get_bodies_in_water" qualifiers="const">
+			<return type="Node3D[]" />
+			<description>
+				The bodies touching the water now.
+			</description>
+		</method>
+		<method name="get_quality" qualifiers="static">
+			<return type="int" />
+			<description>
+				The quality in use for all water, one of [enum Quality].
+			</description>
+		</method>
+		<method name="get_submersion" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="body" type="Node3D" />
+			<description>
+				How much of a body in the water is under the surface, from [code]0.0[/code] to [code]1.0[/code]. It is worked out from the body's collision shapes.
+			</description>
+		</method>
+		<method name="get_surface_height" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="global_position" type="Vector3" />
+			<description>
+				The global height of the surface above or below a point, with its waves and ripples.
+			</description>
+		</method>
+		<method name="is_draining" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the level is going down.
+			</description>
+		</method>
+		<method name="is_filling" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the level is going up.
+			</description>
+		</method>
+		<method name="is_in_water" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="node" type="Node3D" />
+			<description>
+				Returns [code]true[/code] if a body or area is touching the water.
+			</description>
+		</method>
+		<method name="is_point_underwater" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="global_position" type="Vector3" />
+			<description>
+				Returns [code]true[/code] if the point is inside the water.
+			</description>
+		</method>
+		<method name="set_level_over_time">
+			<return type="void" />
+			<param index="0" name="level" type="float" />
+			<param index="1" name="duration" type="float" />
+			<description>
+				Moves [member water_level] to [param level] over [param duration] seconds, draining or filling as needed.
+			</description>
+		</method>
+		<method name="set_quality" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="quality" type="int" />
+			<description>
+				Sets the quality of all water, one of [enum Quality]. For a settings menu; until it is called, the project setting [code]rendering/water/quality[/code] is used.
+			</description>
+		</method>
+		<method name="splash">
+			<return type="void" />
+			<param index="0" name="global_position" type="Vector3" />
+			<param index="1" name="speed" type="float" default="3.0" />
+			<param index="2" name="size" type="float" default="0.3" />
+			<description>
+				Makes the splash of something [param size] meters wide hitting the surface at [param speed]: drops, a ring, foam and [member splash_sound].
+			</description>
+		</method>
+		<method name="stop_flow">
+			<return type="void" />
+			<description>
+				Stops draining or filling where the level is now.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="angular_drag" type="float" setter="set_angular_drag" getter="get_angular_drag" default="1.5">
+			How quickly the water stops floating bodies from turning.
+		</member>
+		<member name="buoyancy" type="float" setter="set_buoyancy" getter="get_buoyancy" default="1.5">
+			The lift on a body that is fully under, as a multiple of its weight. Above [code]1.0[/code] it floats (higher rides higher), below it sinks. A body with [code]water_buoyancy[/code] metadata uses that number instead.
+		</member>
+		<member name="caustics_strength" type="float" setter="set_caustics_strength" getter="get_caustics_strength" default="0.6">
+			Brightness of the light the waves focus onto what is under water.
+		</member>
+		<member name="caustics_texture" type="Texture2D" setter="set_caustics_texture" getter="get_caustics_texture">
+			Your own tiling caustics pattern (the red channel). Empty uses a built-in one.
+		</member>
+		<member name="clarity" type="float" setter="set_clarity" getter="get_clarity" default="3.0">
+			How far you can see into the water, in meters. Lower is murkier.
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="4294967295">
+			The physics layers of what the water notices.
+		</member>
+		<member name="deep_color" type="Color" setter="set_deep_color" getter="get_deep_color" default="Color(0.025, 0.11, 0.13, 1)">
+			The colour of deep water. It is lit by the scene's lights.
+		</member>
+		<member name="detail_scale" type="float" setter="set_detail_scale" getter="get_detail_scale" default="1.6">
+			The size in meters of one repeat of the ripple normal map.
+		</member>
+		<member name="detail_strength" type="float" setter="set_detail_strength" getter="get_detail_strength" default="0.5">
+			Strength of the fine ripples of the normal map.
+		</member>
+		<member name="drain_duration" type="float" setter="set_drain_duration" getter="get_drain_duration" default="6.0">
+			Seconds [method drain] takes when it is not told.
+		</member>
+		<member name="drain_pull" type="float" setter="set_drain_pull" getter="get_drain_pull" default="1.0">
+			How fast, in meters per second, floating bodies are carried toward the drains while draining.
+		</member>
+		<member name="draw_sides" type="bool" setter="set_draw_sides" getter="is_drawing_sides" default="false">
+			Draws the four sides of the box as well as the surface, for water that stands free (a tank). Leave it off when walls surround the water.
+		</member>
+		<member name="fill_duration" type="float" setter="set_fill_duration" getter="get_fill_duration" default="6.0">
+			Seconds [method fill] takes when it is not told.
+		</member>
+		<member name="float_bodies" type="bool" setter="set_float_bodies" getter="is_floating_bodies" default="true">
+			Whether the water pushes on the bodies in it. Off, it only reports them.
+		</member>
+		<member name="flow_sound" type="AudioStream" setter="set_flow_sound" getter="get_flow_sound">
+			Played while draining or filling.
+		</member>
+		<member name="foam_amount" type="float" setter="set_foam_amount" getter="get_foam_amount" default="0.25">
+			Foam where the surface meets walls and things standing in it.
+		</member>
+		<member name="foam_color" type="Color" setter="set_foam_color" getter="get_foam_color" default="Color(0.72, 0.76, 0.76, 1)">
+		</member>
+		<member name="foam_texture" type="Texture2D" setter="set_foam_texture" getter="get_foam_texture">
+			Your own tiling foam pattern (the red channel). Empty uses a built-in one.
+		</member>
+		<member name="mirror_reflections" type="bool" setter="set_mirror_reflections" getter="has_mirror_reflections" default="false">
+			Real mirrored reflections, with True Reflection (Forward+ only): the scene is rendered a second time. Not used on Low quality. Without it the water reflects what is on screen, then the sky and reflection probes.
+		</member>
+		<member name="normal_texture" type="Texture2D" setter="set_normal_texture" getter="get_normal_texture">
+			Your own tiling normal map for the fine ripples. Empty uses a built-in one.
+		</member>
+		<member name="reflection_strength" type="float" setter="set_reflection_strength" getter="get_reflection_strength" default="1.0">
+			Strength of the reflections.
+		</member>
+		<member name="refraction_strength" type="float" setter="set_refraction_strength" getter="get_refraction_strength" default="0.35">
+			How much the waves bend what is seen through the water.
+		</member>
+		<member name="ripples_enabled" type="bool" setter="set_ripples_enabled" getter="are_ripples_enabled" default="true">
+			Rings from things that touch the water. They are simulated on the CPU only while the surface is disturbed.
+		</member>
+		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="0.04">
+		</member>
+		<member name="shallow_color" type="Color" setter="set_shallow_color" getter="get_shallow_color" default="Color(0.34, 0.66, 0.6, 1)">
+			The tint of light that passes through: the colour of shallow water.
+		</member>
+		<member name="size" type="Vector3" setter="set_size" getter="get_size" default="Vector3(4, 2, 4)">
+			The box the water fills: width, depth and length in meters.
+		</member>
+		<member name="splash_sound" type="AudioStream" setter="set_splash_sound" getter="get_splash_sound">
+			Played where something falls in, louder for bigger and faster.
+		</member>
+		<member name="splashes_enabled" type="bool" setter="set_splashes_enabled" getter="are_splashes_enabled" default="true">
+			Drops thrown up by things that fall in.
+		</member>
+		<member name="underwater_view" type="bool" setter="set_underwater_view" getter="has_underwater_view" default="true">
+			Fogs, tints and sways the view of a camera that is inside the water.
+		</member>
+		<member name="water_drag" type="float" setter="set_water_drag" getter="get_water_drag" default="2.5">
+			How quickly the water slows floating bodies.
+		</member>
+		<member name="water_level" type="float" setter="set_water_level" getter="get_water_level" default="1.0">
+			How full the box is, from [code]0.0[/code] (no water at all) to [code]1.0[/code]. Setting it ends any draining or filling.
+		</member>
+		<member name="wave_direction" type="float" setter="set_wave_direction" getter="get_wave_direction" default="30.0">
+			The way the waves travel, in degrees.
+		</member>
+		<member name="wave_height" type="float" setter="set_wave_height" getter="get_wave_height" default="0.02">
+			Height of the waves in meters. Floating bodies ride them.
+		</member>
+		<member name="wave_length" type="float" setter="set_wave_length" getter="get_wave_length" default="1.6">
+			Length of the longest wave in meters.
+		</member>
+		<member name="wave_speed" type="float" setter="set_wave_speed" getter="get_wave_speed" default="1.0">
+		</member>
+	</members>
+	<signals>
+		<signal name="area_entered">
+			<param index="0" name="area" type="Area3D" />
+			<description>
+				An [Area3D] started overlapping the water.
+			</description>
+		</signal>
+		<signal name="area_exited">
+			<param index="0" name="area" type="Area3D" />
+			<description>
+			</description>
+		</signal>
+		<signal name="body_entered">
+			<param index="0" name="body" type="Node3D" />
+			<description>
+				A body touched the water. Static bodies are not reported.
+			</description>
+		</signal>
+		<signal name="body_exited">
+			<param index="0" name="body" type="Node3D" />
+			<description>
+				A body left the water, or the water left it.
+			</description>
+		</signal>
+		<signal name="body_splashed">
+			<param index="0" name="body" type="Node3D" />
+			<param index="1" name="position" type="Vector3" />
+			<param index="2" name="speed" type="float" />
+			<description>
+				A body fell in faster than 1 m/s.
+			</description>
+		</signal>
+		<signal name="drain_finished">
+			<description>
+			</description>
+		</signal>
+		<signal name="drain_started">
+			<description>
+			</description>
+		</signal>
+		<signal name="emptied">
+			<description>
+				Draining took the level to zero.
+			</description>
+		</signal>
+		<signal name="fill_finished">
+			<description>
+			</description>
+		</signal>
+		<signal name="fill_started">
+			<description>
+			</description>
+		</signal>
+		<signal name="level_changed">
+			<param index="0" name="level" type="float" />
+			<description>
+				[member water_level] changed; sent every physics step while draining or filling.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="QUALITY_LOW" value="0" enum="Quality">
+			Blended water with waves, ripples, depth colour and foam. No refraction, no screen-space or mirror reflections, no caustics; the screen is not copied.
+		</constant>
+		<constant name="QUALITY_MEDIUM" value="1" enum="Quality">
+		</constant>
+		<constant name="QUALITY_HIGH" value="2" enum="Quality">
+			Shadows on the water and the longest screen-space reflections.
+		</constant>
+	</constants>
+</class>

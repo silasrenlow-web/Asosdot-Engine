@@ -3572,6 +3572,9 @@
 			- 8×8 = rgb(255, 255, 0) - #ffff00 - Not supported on most hardware
 			[/codeblock]
 		</member>
+		<member name="rendering/water/quality" type="int" setter="" getter="" default="2">
+			The water quality the game starts with, for every [Water3D]: [code]0[/code] Low (no screen reading), [code]1[/code] Medium, [code]2[/code] High. A settings menu changes it at run time with [method Water3D.set_quality].
+		</member>
 		<member name="save/backups" type="int" setter="" getter="" default="1">
 			How many earlier copies of a slot are kept when it is saved over. If a save is damaged, [method Saves.load] reads the newest copy that is not. [code]0[/code] keeps none. See [Saves].
 		</member>

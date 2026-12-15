@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GrassInteractor3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Pushes [Grass3D] grass out of the way.
+	</brief_description>
+	<description>
+		Put one under a character, a wheel or anything that moves through grass, at the height of the ground it walks on. Every [Grass3D] in the same world bends around it, is flattened under it, and springs back behind it. It can be moved in the editor to see the effect.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			Whether this pushes the grass. Hiding the node turns it off too.
+		</member>
+		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="0.5">
+			How far around it the grass is pushed, in metres.
+		</member>
+		<member name="strength" type="float" setter="set_strength" getter="get_strength" default="1.0">
+			How far the grass is bent aside.
+		</member>
+		<member name="trample" type="float" setter="set_trample" getter="get_trample" default="0.8">
+			How much the grass under it is flattened, which takes [member Grass3D.recovery_time] to undo.
+		</member>
+	</members>
+</class>

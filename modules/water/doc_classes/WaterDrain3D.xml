@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WaterDrain3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A point a [Water3D] drains into.
+	</brief_description>
+	<description>
+		Place it as a child of a [Water3D], or set [member water]. While the water drains, the ripples run toward the drains, a swirling dip forms over each one, floating bodies are carried to them and the last of the water pulls back around them. While it fills, the water wells up from them.
+		Each part of the surface goes mostly to the drain it is closest to; [member strength] tips the balance. The editor shows this with arrows on the water, one colour per drain. A water uses up to eight drains.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_share" qualifiers="const">
+			<return type="float" />
+			<description>
+				The part of the water's surface that runs into this drain, from [code]0.0[/code] to [code]1.0[/code]. The shares of one water's drains add up to 1.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="0.35">
+			Size of the hole in meters: the width of the dip and its ring of foam.
+		</member>
+		<member name="strength" type="float" setter="set_strength" getter="get_strength" default="1.0">
+			How hard this drain pulls next to the others. [code]0.0[/code] closes it.
+		</member>
+		<member name="water" type="NodePath" setter="set_water_path" getter="get_water_path" default="NodePath(&quot;&quot;)">
+			The [Water3D] this drain belongs to. Empty means the parent.
+		</member>
+	</members>
+</class>

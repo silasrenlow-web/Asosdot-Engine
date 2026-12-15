@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Grass3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Real 3D grass grown over a mesh, with wind and physics.
+	</brief_description>
+	<description>
+		Add a [Grass3D] as a child of a [MeshInstance3D] and it covers that mesh with grass: clumps of curved, tapered blades on every face that points up (see [member max_slope]). The blades are real geometry, lit and shadowed like the rest of the scene, with sunlight coming through them, darker roots, dry patches and colour variation.
+		Blades keep their size in metres whatever the scale of the parent. The grass is grown again when the parent's mesh or scale changes, and simply moves with it when the parent moves or turns. Nothing generated is saved in the scene: the layout comes back from [member seed]. The [Grass3D]'s own transform is not used.
+		[b]Wind:[/b] gusts roll across the field, and each blade sways and flutters.
+		[b]Physics:[/b] put a [GrassInteractor3D] under anything that moves, and the grass bends out of its way, stays flattened for a moment, and swings back on damped springs that pass the movement on as a wave. [method add_impulse] sends a wave out from a blast or a landing.
+		[b]Keeping grass off things:[/b] name paths, floors, rocks or buildings in [member exclude_meshes] and no grass grows where they are.
+		[b]Your own art:[/b] a blade texture and normal map, a blade mesh, a density map, a map of the ground's colour, or a whole material can each replace the built-in look.
+		[b]Performance:[/b] the grass is divided into square chunks, grown when the camera comes near them, that are culled, drawn with simpler blades further away, and thinned (with the remaining blades widened) up to [member view_distance].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_impulse">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" default="3.0" />
+			<param index="2" name="strength" type="float" default="1.0" />
+			<description>
+				Sends a blast out from the global [param position], for an explosion, a landing or a gust from a passing vehicle: a front runs outward to [param radius], knocking the blades over as it passes, and they swing back behind it. Needs [member interaction_enabled].
+				[codeblock]
+				grass.add_impulse(explosion.global_position, 4.0, 1.5)
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_bend_at" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns how the grass at a global position has been disturbed: [code]x[/code] and [code]z[/code] are the lean along the world's X and Z axes, [code]y[/code] is how flattened it is, from 0 to 1. Wind is not included.
+			</description>
+		</method>
+		<method name="get_clump_count">
+			<return type="int" />
+			<description>
+				Returns the number of clumps over the whole ground. Only the grass near the camera is grown as a rule, so this grows the rest first, which takes a moment on a large ground: call it rarely.
+			</description>
+		</method>
+		<method name="get_visible_clump_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of clumps being drawn for the current camera, after culling by distance and thinning.
+			</description>
+		</method>
+		<method name="regenerate">
+			<return type="void" />
+			<description>
+				Grows the grass near the camera again, all of it before returning. Changing a property does this from the next frame anyway, spreading the further chunks over a few frames.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="align_to_ground" type="float" setter="set_align_to_ground" getter="get_align_to_ground" default="0.3">
+			How far the clumps lean with the slope of the ground, from 0 (straight up) to 1 (straight out of the surface).
+		</member>
+		<member name="alpha_threshold" type="float" setter="set_alpha_threshold" getter="get_alpha_threshold" default="0.5">
+			With a [member blade_texture], parts of it with an alpha below this are cut away.
+		</member>
+		<member name="ambient_occlusion" type="float" setter="set_ambient_occlusion" getter="get_ambient_occlusion" default="0.7">
+			How much darker the grass is toward its roots, where the other blades shade it.
+		</member>
+		<member name="base_color" type="Color" setter="set_base_color" getter="get_base_color" default="Color(0.05, 0.11, 0.015, 1)">
+			The colour of the blades at their root. Not used with a [member blade_texture].
+		</member>
+		<member name="blade_curve" type="float" setter="set_blade_curve" getter="get_blade_curve" default="0.9">
+			How much the blades droop toward their tips.
+		</member>
+		<member name="blade_height" type="float" setter="set_blade_height" getter="get_blade_height" default="0.3">
+			The length of the longest blades, in metres.
+		</member>
+		<member name="blade_lean" type="float" setter="set_blade_lean" getter="get_blade_lean" default="0.25">
+			How far the blades lean from upright at their root, in radians, on average.
+		</member>
+		<member name="blade_mesh" type="Mesh" setter="set_blade_mesh" getter="get_blade_mesh">
+			A mesh of your own to plant instead of the built-in clump, such as a grass card or a modeled tuft. Its origin is where it meets the ground and +Y is up. The albedo and normal textures of its first surface's [BaseMaterial3D] are used unless [member blade_texture] or [member normal_texture] are set.
+		</member>
+		<member name="blade_segments" type="int" setter="set_blade_segments" getter="get_blade_segments" default="5">
+			The number of segments along a blade up close. More give smoother curves; distant blades use fewer.
+		</member>
+		<member name="blade_taper" type="float" setter="set_blade_taper" getter="get_blade_taper" default="0.95">
+			How much a blade narrows toward its tip: 1 ends in a point, 0 keeps its width, which suits a [member blade_texture] that has its own shape.
+		</member>
+		<member name="blade_texture" type="Texture2D" setter="set_blade_texture" getter="get_blade_texture">
+			A texture for the blades, with the tip at the top of the image. Its alpha cuts the blade's shape, and it replaces [member base_color] and [member tip_color].
+		</member>
+		<member name="blade_width" type="float" setter="set_blade_width" getter="get_blade_width" default="0.013">
+			The width of a blade, in metres.
+		</member>
+		<member name="blades_per_clump" type="int" setter="set_blades_per_clump" getter="get_blades_per_clump" default="7">
+			The number of blades in each clump.
+		</member>
+		<member name="camera_push_radius" type="float" setter="set_camera_push_radius" getter="get_camera_push_radius" default="0.0">
+			When above 0, the running game's camera also pushes the grass, as if the player's feet were below it. Handy for a first-person game with no [GrassInteractor3D].
+		</member>
+		<member name="cast_shadows" type="bool" setter="set_cast_shadows" getter="get_cast_shadows" default="true">
+			Whether grass near the camera casts shadows, up to [member shadow_distance].
+		</member>
+		<member name="chunk_size" type="float" setter="set_chunk_size" getter="get_chunk_size" default="5.0">
+			The size of the squares the grass is culled and simplified in.
+		</member>
+		<member name="clump_radius" type="float" setter="set_clump_radius" getter="get_clump_radius" default="0.11">
+			How far from the middle of a clump its blades are rooted.
+		</member>
+		<member name="color_map" type="Texture2D" setter="set_color_map" getter="get_color_map">
+			A colour for the grass at every spot, sampled with the parent mesh's UVs: usually the ground's own albedo texture, so that grass and ground match. See [member color_map_strength].
+		</member>
+		<member name="color_map_strength" type="float" setter="set_color_map_strength" getter="get_color_map_strength" default="0.6">
+			How far [member color_map] takes over from the grass's own colours.
+		</member>
+		<member name="color_variation" type="float" setter="set_color_variation" getter="get_color_variation" default="0.35">
+			How much blades differ from one another in brightness and yellowness.
+		</member>
+		<member name="density" type="float" setter="set_density" getter="get_density" default="60.0">
+			Clumps per square meter. Each clump has [member blades_per_clump] blades.
+		</member>
+		<member name="density_map" type="Texture2D" setter="set_density_map" getter="get_density_map">
+			Where grass grows, sampled with the parent mesh's UVs: white is full [member density], black is bare. Only the red channel is read.
+		</member>
+		<member name="dry_amount" type="float" setter="set_dry_amount" getter="get_dry_amount" default="0.25">
+			How much of the grass has dried to [member dry_color], in patches and in single blades.
+		</member>
+		<member name="dry_color" type="Color" setter="set_dry_color" getter="get_dry_color" default="Color(0.62, 0.52, 0.24, 1)">
+			The colour of dry grass.
+		</member>
+		<member name="exclude_height" type="float" setter="set_exclude_height" getter="get_exclude_height" default="0.5">
+			A part of an excluded mesh up to this far above the ground clears the grass under it. Higher up, such as a bridge or a table top, the grass below is kept. Raise it to clear everything under a roof.
+		</member>
+		<member name="exclude_margin" type="float" setter="set_exclude_margin" getter="get_exclude_margin" default="0.15">
+			How far from an excluded mesh the grass keeps. Blades near the edge can still lean over it; raise this for a wider gap.
+		</member>
+		<member name="exclude_meshes" type="NodePath[]" setter="set_exclude_meshes" getter="get_exclude_meshes" default="[]">
+			Nodes the grass keeps off. For each, the node itself and every [MeshInstance3D] under it count, so a whole imported building can be named by its root. The Inspector's [b]Pick Meshes to Exclude[/b] button chooses them from a list. A hidden mesh still counts, so it can serve as an invisible cut-out. The grass grows again shortly after an excluded mesh stops moving.
+		</member>
+		<member name="far_density" type="float" setter="set_far_density" getter="get_far_density" default="0.07">
+			The smallest fraction of clumps drawn far away. Beyond [member thinning_start] fewer are drawn the further they are, down to this.
+		</member>
+		<member name="ground_normal_blend" type="float" setter="set_ground_normal_blend" getter="get_ground_normal_blend" default="0.35">
+			How much the blades are lit like the ground below them rather than by their own facing. It rises with distance by itself.
+		</member>
+		<member name="ground_offset" type="float" setter="set_ground_offset" getter="get_ground_offset" default="0.0">
+			Raises the roots above the surface, or sinks them below it.
+		</member>
+		<member name="gust_size" type="float" setter="set_gust_size" getter="get_gust_size" default="6.0">
+			The size of the gusts that roll across the grass.
+		</member>
+		<member name="height_variation" type="float" setter="set_height_variation" getter="get_height_variation" default="0.3">
+			How much clumps differ in height.
+		</member>
+		<member name="interaction_area" type="float" setter="set_interaction_area" getter="get_interaction_area" default="32.0">
+			The side of the square around the camera within which grass can be pushed.
+		</member>
+		<member name="interaction_cell_size" type="float" setter="set_interaction_cell_size" getter="get_interaction_cell_size" default="0.2">
+			The fineness of the physics within [member interaction_area]. Smaller cells give sharper tracks and cost more.
+		</member>
+		<member name="interaction_enabled" type="bool" setter="set_interaction_enabled" getter="get_interaction_enabled" default="true">
+			Whether [GrassInteractor3D] nodes and [method add_impulse] move this grass.
+		</member>
+		<member name="lod_distance" type="float" setter="set_lod_distance" getter="get_lod_distance" default="8.0">
+			Within this distance blades have all their segments; further away they have fewer. 0 always draws them in full.
+		</member>
+		<member name="material_override" type="Material" setter="set_material_override" getter="get_material_override">
+			Draws the grass with your own material instead. The built-in wind, physics, thinning and look are part of the built-in material, so they stop.
+		</member>
+		<member name="max_clumps" type="int" setter="set_max_clumps" getter="get_max_clumps" default="600000">
+			A limit on the clumps grown. A mesh that would need more has its [member density] lowered to fit, with a warning on the node.
+		</member>
+		<member name="max_slope" type="float" setter="set_max_slope" getter="get_max_slope" default="55.0">
+			Faces steeper than this, in degrees from the mesh's own up direction, stay bare. 180 covers every face.
+		</member>
+		<member name="normal_texture" type="Texture2D" setter="set_normal_texture" getter="get_normal_texture">
+			A normal map for the blades.
+		</member>
+		<member name="patch_size" type="float" setter="set_patch_size" getter="get_patch_size" default="3.0">
+			The size of the patches of shorter, drier grass.
+		</member>
+		<member name="patch_variation" type="float" setter="set_patch_variation" getter="get_patch_variation" default="0.4">
+			How much shorter the dry patches are than the rest.
+		</member>
+		<member name="recovery_time" type="float" setter="set_recovery_time" getter="get_recovery_time" default="5.0">
+			How long grass that was flattened takes to stand up again, in seconds.
+		</member>
+		<member name="render_layers" type="int" setter="set_render_layers" getter="get_render_layers" default="1">
+			The render layers the grass is drawn on.
+		</member>
+		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="0.55">
+			How rough the blades are. Lower values give grass a wet-looking shine.
+		</member>
+		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="1">
+			Chooses the layout of the grass. The same seed always grows the same grass.
+		</member>
+		<member name="shadow_distance" type="float" setter="set_shadow_distance" getter="get_shadow_distance" default="14.0">
+			How far from the camera grass still casts shadows.
+		</member>
+		<member name="specular" type="float" setter="set_specular" getter="get_specular" default="0.35">
+			The strength of the highlights on the blades.
+		</member>
+		<member name="spring_damping" type="float" setter="set_spring_damping" getter="get_spring_damping" default="4.5">
+			How quickly pushed grass stops swinging.
+		</member>
+		<member name="spring_stiffness" type="float" setter="set_spring_stiffness" getter="get_spring_stiffness" default="60.0">
+			How strongly pushed grass springs back upright. Higher values swing faster.
+		</member>
+		<member name="surface" type="int" setter="set_surface" getter="get_surface" default="-1">
+			The one surface of the parent mesh to grow on, or -1 for all of them.
+		</member>
+		<member name="texture_tint" type="Color" setter="set_texture_tint" getter="get_texture_tint" default="Color(1, 1, 1, 1)">
+			Multiplies the colour of [member blade_texture].
+		</member>
+		<member name="thinning_start" type="float" setter="set_thinning_start" getter="get_thinning_start" default="8.0">
+			The distance at which the grass begins to thin.
+		</member>
+		<member name="tip_color" type="Color" setter="set_tip_color" getter="get_tip_color" default="Color(0.36, 0.53, 0.13, 1)">
+			The colour of the blades at their tip. Not used with a [member blade_texture].
+		</member>
+		<member name="trample_amount" type="float" setter="set_trample_amount" getter="get_trample_amount" default="1.0">
+			How much [GrassInteractor3D] nodes flatten this grass, as a multiple of their own [member GrassInteractor3D.trample].
+		</member>
+		<member name="translucency" type="float" setter="set_translucency" getter="get_translucency" default="0.6">
+			How much light comes through the blades when the light is behind them.
+		</member>
+		<member name="translucency_color" type="Color" setter="set_translucency_color" getter="get_translucency_color" default="Color(0.75, 0.9, 0.3, 1)">
+			Tints the light that comes through the blades.
+		</member>
+		<member name="view_distance" type="float" setter="set_view_distance" getter="get_view_distance" default="60.0">
+			Grass further from the camera than this is not drawn. Give the ground under it a grassy colour so the edge does not show.
+		</member>
+		<member name="wave_spread" type="float" setter="set_wave_spread" getter="get_wave_spread" default="0.35">
+			How fast a disturbance travels on through the grass by itself. 0 keeps it where it was.
+		</member>
+		<member name="width_variation" type="float" setter="set_width_variation" getter="get_width_variation" default="0.3">
+			How much clumps differ in width.
+		</member>
+		<member name="wind_direction" type="float" setter="set_wind_direction" getter="get_wind_direction" default="20.0">
+			The direction the wind blows toward, in degrees on the ground plane: 0 is +X, 90 is +Z.
+		</member>
+		<member name="wind_enabled" type="bool" setter="set_wind_enabled" getter="get_wind_enabled" default="true">
+			Whether the wind moves the grass.
+		</member>
+		<member name="wind_flutter" type="float" setter="set_wind_flutter" getter="get_wind_flutter" default="0.35">
+			The quick trembling of single blades.
+		</member>
+		<member name="wind_gusts" type="float" setter="set_wind_gusts" getter="get_wind_gusts" default="0.7">
+			How gusty the wind is, from a steady breeze to waves of strong gusts.
+		</member>
+		<member name="wind_speed" type="float" setter="set_wind_speed" getter="get_wind_speed" default="1.0">
+			How fast the gusts and the swaying move.
+		</member>
+		<member name="wind_strength" type="float" setter="set_wind_strength" getter="get_wind_strength" default="0.45">
+			How far the wind bends the blades.
+		</member>
+	</members>
+</class>

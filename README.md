@@ -105,6 +105,33 @@ answers the same for any spot, and in the editor its gizmo shows how lit each
 point is while you place lights. Check it with
 `python misc/scripts/test_light_catcher.py --engine <editor>`.
 
+**Grass3D.** Add a `Grass3D` as a child of a `MeshInstance3D` and real 3D grass
+grows on every face of it that points up: clumps of curved, tapered blades with
+sunlight coming through them, darker roots and dry patches. Wind rolls across the
+field in gusts, and anything with a `GrassInteractor3D` under it pushes the
+blades aside, flattens them and leaves them swinging back on damped springs;
+`add_impulse()` sends a wave out from a blast. Pick paths, floors or buildings
+in **Exclude Meshes** and the grass keeps off them. Your own blade texture, normal
+map, blade mesh, density map, ground colour map or whole material can replace the
+built-in look. Far grass is culled, simplified and thinned. Forward+, Mobile and
+Compatibility.
+
+**Water3D.** A box of real water: set its `size` and `water_level`. The surface
+has waves, fine ripples, refraction, reflections of what is on screen, colour
+that deepens with depth, foam at the edges, caustics on the floor, and a view
+from under the surface. Things that touch it report it (`body_entered`,
+`body_exited`, `body_splashed`, `area_entered`), splash, leave rings, and
+`RigidBody3D`s float and drift (give one the `water_buoyancy` metadata under 1
+to make it sink). `drain()`, `fill()` and `set_level_over_time()` move the level
+and signal when they start and finish. Place `WaterDrain3D` nodes and the water
+runs into them, each part of the surface going mostly to the closest one; the
+editor shows which with colored arrows. Your own ripple normal map, foam and
+caustics textures and sounds can replace the built-in ones.
+`rendering/water/quality` (or `Water3D.set_quality()` from a settings menu)
+picks Low, Medium or High; `mirror_reflections` adds True Reflection for real
+mirrored reflections at the price of a second render. Forward+, Mobile and
+Compatibility.
+
 **Rope3D.** Verlet simulated rope that can pin either end to any `Node3D`, drawn
 either as a generated tube or as a mesh instanced per segment.
 
