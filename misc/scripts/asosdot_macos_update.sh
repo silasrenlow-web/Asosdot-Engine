@@ -7,7 +7,7 @@
 #   sh misc/scripts/asosdot_macos_update.sh --force      build and install even if nothing changed
 #   sh misc/scripts/asosdot_macos_update.sh -- <args>    everything after -- goes to scons
 #
-# Needs: Xcode command line tools, python3 and scons (pip3 install scons), and git.
+# Needs: Xcode command line tools, python3, git and scons (brew install scons).
 # The app is signed ad hoc (it is your own build, so macOS does not ask about it).
 
 set -eu
@@ -35,14 +35,38 @@ if [ "$(uname -s)" != "Darwin" ]; then
 	echo "This script is for macOS." >&2
 	exit 1
 fi
-for tool in git python3 scons codesign ditto; do
+for tool in git python3 codesign ditto; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "Missing tool: $tool" >&2
-		[ "$tool" = "scons" ] && echo "Install it with: pip3 install scons" >&2
 		[ "$tool" = "codesign" ] && echo "Install the Xcode command line tools: xcode-select --install" >&2
 		exit 1
 	fi
 done
+
+# Where scons is: on the PATH, as a python module, or in one of the usual places. SCONS=/path/to/scons overrides.
+SCONS_CMD="${SCONS:-}"
+if [ -z "$SCONS_CMD" ]; then
+	if command -v scons >/dev/null 2>&1; then
+		SCONS_CMD="scons"
+	elif python3 -c "import SCons" >/dev/null 2>&1; then
+		SCONS_CMD="python3 -m SCons"
+	else
+		for candidate in "$HOME"/Library/Python/*/bin/scons /opt/homebrew/bin/scons /usr/local/bin/scons "$HOME/.local/bin/scons"; do
+			if [ -x "$candidate" ]; then
+				SCONS_CMD="$candidate"
+				break
+			fi
+		done
+	fi
+fi
+if [ -z "$SCONS_CMD" ]; then
+	echo "Cannot find scons. Install it with one of:" >&2
+	echo "  brew install scons" >&2
+	echo "  python3 -m pip install --user scons    (if pip refuses, use: pipx install scons)" >&2
+	echo "or tell this script where it is: SCONS=/path/to/scons sh misc/scripts/asosdot_macos_update.sh" >&2
+	exit 1
+fi
+echo "Using scons: $SCONS_CMD"
 
 if pgrep -x Asosdot >/dev/null 2>&1; then
 	echo "Asosdot is running. Quit it (Cmd+Q) and run this again." >&2
@@ -68,7 +92,9 @@ fi
 
 JOBS="$(sysctl -n hw.ncpu)"
 echo "Building Asosdot $(git rev-parse --short HEAD) with $JOBS jobs. The first build takes a long time, later ones are much faster."
-scons platform=macos target=editor arch="$(uname -m)" generate_bundle=yes -j"$JOBS" "$@"
+# $SCONS_CMD is left unquoted on purpose: it can be "python3 -m SCons".
+# shellcheck disable=SC2086
+$SCONS_CMD platform=macos target=editor arch="$(uname -m)" generate_bundle=yes -j"$JOBS" "$@"
 
 # generate_bundle names the .app after the binary; take the newest editor bundle.
 BUNDLE="$(ls -dt "$ROOT"/bin/*macos_editor*.app 2>/dev/null | head -n 1)"
@@ -80,6 +106,7 @@ fi
 echo "Installing $DEST"
 rm -rf "$DEST.new"
 ditto "$BUNDLE" "$DEST.new"
+mkdir -p "$DEST.new/Contents/Resources"
 echo "$AFTER" > "$DEST.new/Contents/Resources/asosdot_commit.txt"
 codesign --force --deep --sign - "$DEST.new"
 rm -rf "$DEST"
