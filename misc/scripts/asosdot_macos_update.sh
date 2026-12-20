@@ -7,6 +7,9 @@
 #   sh misc/scripts/asosdot_macos_update.sh --force      build and install even if nothing changed
 #   sh misc/scripts/asosdot_macos_update.sh -- <args>    everything after -- goes to scons
 #
+# With no scons arguments it builds with vulkan=no: Asosdot uses Apple's own Metal renderer, so the MoltenVK/Vulkan
+# SDK is not needed. Give your own arguments after -- (they replace that default) if you want something else.
+#
 # Needs: Xcode command line tools, python3, git and scons (brew install scons).
 # The app is signed ad hoc (it is your own build, so macOS does not ask about it).
 
@@ -25,7 +28,7 @@ while [ $# -gt 0 ]; do
 		--no-pull) PULL=0 ;;
 		--force) FORCE=1 ;;
 		--) shift; break ;;
-		-h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,15p' "$0"; exit 0 ;;
 		*) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
 	esac
 	shift
@@ -67,6 +70,11 @@ if [ -z "$SCONS_CMD" ]; then
 	exit 1
 fi
 echo "Using scons: $SCONS_CMD"
+
+# Metal only unless told otherwise (no Vulkan SDK to install).
+if [ $# -eq 0 ]; then
+	set -- vulkan=no
+fi
 
 if pgrep -x Asosdot >/dev/null 2>&1; then
 	echo "Asosdot is running. Quit it (Cmd+Q) and run this again." >&2
