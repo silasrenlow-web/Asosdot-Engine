@@ -17,7 +17,7 @@ import sys
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asosdot_mark.png")
@@ -62,6 +62,21 @@ def render(size, badge, color=MARK):
     mark = fit(load_mark(color), int(n * MARK_INSET))
     img.alpha_composite(mark, ((n - mark.size[0]) // 2, (n - mark.size[1]) // 2))
     return img.resize((size, size), Image.LANCZOS)
+
+
+def render_macos(size=1024):
+    """The macOS app icon: the badge at the size macOS draws its icons (about 80% of the canvas, the rest
+    transparent) with the soft shadow they carry."""
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    body = render(round(size * 0.805), badge=True)
+    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mask = Image.new("RGBA", body.size, (0, 0, 0, 120))
+    mask.putalpha(body.getchannel("A").point(lambda a: a * 120 // 255))
+    offset = ((size - body.size[0]) // 2, (size - body.size[1]) // 2)
+    shadow.alpha_composite(mask, (offset[0], offset[1] + round(size * 0.012)))
+    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(size * 0.01)))
+    canvas.alpha_composite(body, offset)
+    return canvas
 
 
 def trace(scale, trace_res=512, epsilon_frac=0.0015):
@@ -115,6 +130,12 @@ def main():
     ico_console = os.path.join(OUT, "platform/windows/asosdot_console.ico")
     render(256, badge=True, color=CONSOLE_MARK).save(ico_console, sizes=ico_sizes)
     print(f"  {ico_console}  multi-size")
+
+    # The macOS editor bundle's icon (misc/dist/macos_tools.app, named in editor_info_plist.template).
+    icns = os.path.join(OUT, "misc/dist/macos_tools.app/Contents/Resources/Asosdot.icns")
+    os.makedirs(os.path.dirname(icns), exist_ok=True)
+    render_macos().save(icns, format="ICNS")
+    print(f"  {icns}  macOS app icon")
 
     # Boot splash, left transparent on purpose. The engine clears to
     # application/boot_splash/bg_color and draws this over it, so a transparent
