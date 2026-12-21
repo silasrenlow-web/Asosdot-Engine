@@ -45,6 +45,12 @@ The **Time Selection** menu also works on the tracks the timeline shows (the sel
 - **Smooth Keys** moves each key halfway toward the middle of its neighbors (the first and the last key stay).
 - **Thin Keys** removes the keys the keys around them give anyway (within 1 mm, 0.1 degree or 0.001).
 
+## Shape the curves
+
+**Graph** (in the timeline bar) shows the numbers of the shown tracks as curves: the selected controls' and elements', or every element's with **Show All**. The timeline shrinks to its ruler, which stays in charge of time: the playhead, zoom, scroll and the time selection work there as before, and the curves line up with it. The time selection is drawn behind the curves too, and its falloff edits and menu work as in the key rows.
+
+It is the same Graph Editor as the Animation panel's, with its View, Select, Channel and Key menus and Blender's keys: G to grab, S to scale, T for interpolation, V for handles, N for the key's numbers, I to key every curve at the playhead. An edit there is one undo step in the cutscene's history, like the rest of the tab, and the viewer follows a drag while it happens. Ctrl+Tab in the curves, or the Graph button, goes back to the keys.
+
 ## Play one
 
 From a level's script, in one line:
@@ -123,3 +129,5 @@ A `.maa` is written in Godot's text resource syntax, with its uid in the header,
 `misc/scripts/test_motion_rig.py --engine bin/asosdot.windows.editor.x86_64.exe` makes a small rigged arm (a TwoBoneIK3D aimed at a ModifierBoneTarget3D, with a pole) and checks what the modifiers say about the rig. It checks that the solved pose is read without changing anything and that the skeleton keeps updating after. Then, in the tab, it checks the controls found, the motion path (a point each frame, from key to key, the playhead put back), the timeline showing the selected control's tracks, the onion skin's ghosts, and the switch to FK (influence and arm keyed, one undo step).
 
 `misc/scripts/test_motion_falloff.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the time selection: the four falloff shapes against fixed numbers, a raise made inside a selection (full in the hold, half mid-ramp, nothing outside, the ramp keys thinned, one undo step, undo and redo), a first key on an unkeyed node staying local, and Hold, Rest, Smooth and Thin on the values they leave.
+
+`misc/scripts/test_motion_graph.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the Graph view: the timeline shrinking to its ruler, only the selected element's curves (all with Show All), a click on the ruler above a key landing on that key's time, a key dragged up changing that number only while the viewer follows, one undo step that the curves follow after the undo puts in another Animation, redo, and Ctrl+Tab back to the key rows. `misc/scripts/test_graph_editor.py` covers the same Graph Editor in the Animation panel.

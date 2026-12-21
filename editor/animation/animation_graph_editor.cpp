@@ -160,15 +160,15 @@ float AsosdotGraphEditor::_row_height() const {
 }
 
 float AsosdotGraphEditor::_list_width() const {
-	return timeline ? timeline->get_name_limit() : 200 * EDSCALE;
+	return host ? host->graph_get_name_width() : 200 * EDSCALE;
 }
 
 float AsosdotGraphEditor::_time_to_x(double p_time) const {
-	return (p_time - timeline->get_value()) * timeline->get_zoom_scale() + _list_width();
+	return (p_time - host->graph_get_scroll()) * host->graph_get_zoom() + _list_width();
 }
 
 double AsosdotGraphEditor::_x_to_time(float p_x) const {
-	return (p_x - _list_width()) / timeline->get_zoom_scale() + timeline->get_value();
+	return (p_x - _list_width()) / host->graph_get_zoom() + host->graph_get_scroll();
 }
 
 // With Normalize on, each curve is drawn from -1 to 1 over its own range, as in Blender.
@@ -328,8 +328,8 @@ Variant AsosdotGraphEditor::_set_component(const Variant &p_value, int p_compone
 
 EulerOrder AsosdotGraphEditor::_get_euler_order(int p_track) const {
 	const NodePath path = animation->track_get_path(p_track);
-	if (root && path.get_subname_count() == 0) {
-		const Node3D *node = Object::cast_to<Node3D>(root->get_node_or_null(NodePath(path.get_concatenated_names())));
+	if (path.get_subname_count() == 0) {
+		const Node3D *node = Object::cast_to<Node3D>(_get_node(path.get_concatenated_names()));
 		if (node) {
 			return node->get_rotation_order();
 		}
@@ -359,6 +359,7 @@ void AsosdotGraphEditor::_update_channels(bool p_force) {
 		}
 	}
 	hash = hash_murmur3_one_32(only_selected, hash);
+	hash = hash_murmur3_one_32(host ? host->graph_get_filter_hash() : 0, hash);
 	if (!p_force && hash == channels_hash) {
 		return;
 	}
@@ -385,7 +386,10 @@ void AsosdotGraphEditor::_update_channels(bool p_force) {
 		const NodePath path = animation->track_get_path(track);
 		const String node_path = path.get_concatenated_names();
 		const String subnames = path.get_concatenated_subnames();
-		Node *node = root ? root->get_node_or_null(NodePath(node_path)) : nullptr;
+		Node *node = _get_node(node_path);
+		if (host && !host->graph_shows_track(track)) {
+			continue;
+		}
 		if (only_selected && (!node || !selected_nodes.has(node))) {
 			continue;
 		}
@@ -620,7 +624,7 @@ void AsosdotGraphEditor::_sample_track(int p_track, TrackSamples &r_samples) {
 	}
 	const int components = info->components;
 	const double length = animation->get_length();
-	const double zoom = timeline->get_zoom_scale();
+	const double zoom = host->graph_get_zoom();
 	const double view_from = _x_to_time(_list_width() - SAMPLE_STEP);
 	const double view_to = _x_to_time(view->get_size().x + SAMPLE_STEP);
 	const Animation::TrackType type = animation->track_get_type(p_track);
@@ -861,7 +865,7 @@ void AsosdotGraphEditor::_set_track_keys(const Ref<Animation> &p_animation, int 
 
 static void _sort_keys(LocalVector<AsosdotGraphEditor::TrackKey> &r_keys);
 
-void AsosdotGraphEditor::_add_track_ops(EditorUndoRedoManager *p_undo_redo, const HashMap<int, LocalVector<TrackKey>> &p_before, const HashMap<int, LocalVector<TrackKey>> &p_after) {
+void AsosdotGraphEditor::_add_track_ops(Action *p_undo_redo, const HashMap<int, LocalVector<TrackKey>> &p_before, const HashMap<int, LocalVector<TrackKey>> &p_after) {
 	for (const KeyValue<int, LocalVector<TrackKey>> &E : p_after) {
 		p_undo_redo->add_do_method(this, "_set_track_keys", animation, E.key, _track_keys_to_array(E.value));
 	}
@@ -877,8 +881,8 @@ void AsosdotGraphEditor::_commit_tracks(const String &p_action, const HashMap<in
 	if (p_after.is_empty()) {
 		return;
 	}
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(p_action, UndoRedo::MERGE_DISABLE, animation.ptr());
+	Action action(this, p_action);
+	Action *undo_redo = &action;
 	_add_track_ops(undo_redo, p_before, p_after);
 	undo_redo->commit_action();
 }
@@ -1006,9 +1010,9 @@ void AsosdotGraphEditor::_update_edit(const Vector2 &p_mouse) {
 		time_offset = edit_exact_offset.x;
 	} else if (mode == MODE_GRAB) {
 		const double base = edit_items[0].key.time;
-		double moved = base + delta.x / timeline->get_zoom_scale();
-		if (track_editor) {
-			moved = track_editor->snap_time(moved);
+		double moved = base + delta.x / host->graph_get_zoom();
+		if (host) {
+			moved = host->graph_snap_time(moved);
 		}
 		time_offset = moved - base;
 	}
@@ -1035,8 +1039,8 @@ void AsosdotGraphEditor::_update_edit(const Vector2 &p_mouse) {
 			const Vector2 factor(axis == AXIS_VALUE ? 1.0f : scale, axis == AXIS_TIME ? 1.0f : scale);
 			const Vector2 to = scale_pivot + (from - scale_pivot) * factor;
 			new_time = _x_to_time(to.x);
-			if (track_editor && axis != AXIS_VALUE) {
-				new_time = track_editor->snap_time(new_time);
+			if (host && axis != AXIS_VALUE) {
+				new_time = host->graph_snap_time(new_time);
 			}
 			new_shown = _y_to_value(item.channel, to.y);
 		}
@@ -1160,10 +1164,10 @@ void AsosdotGraphEditor::_drag_handle(const Vector2 &p_mouse) {
 	const double key_value = animation->bezier_track_get_key_value(handle_key.track, key);
 	const Vector2 key_point(_time_to_x(key_time), _value_to_y(channel, key_value));
 	const double value_per_pixel_here = _value_per_pixel_for(channel);
-	Vector2 handle((p_mouse.x - key_point.x) / timeline->get_zoom_scale(), -(p_mouse.y - key_point.y) * value_per_pixel_here);
+	Vector2 handle((p_mouse.x - key_point.x) / host->graph_get_zoom(), -(p_mouse.y - key_point.y) * value_per_pixel_here);
 	// An in handle points back in time and an out handle forward.
 	handle.x = handle_side < 0 ? MIN(handle.x, 0.0f) : MAX(handle.x, 0.0f);
-	const real_t ratio = timeline->get_zoom_scale() * value_per_pixel_here;
+	const real_t ratio = host->graph_get_zoom() * value_per_pixel_here;
 	writing_track = handle_key.track;
 	if (handle_side < 0) {
 		animation->bezier_track_set_key_in_handle(handle_key.track, key, handle, ratio);
@@ -1313,7 +1317,7 @@ bool AsosdotGraphEditor::_value_at_playhead(int p_track, Variant &r_value) const
 		}
 	}
 	const NodePath path = animation->track_get_path(p_track);
-	Node *node = root ? root->get_node_or_null(NodePath(path.get_concatenated_names())) : nullptr;
+	Node *node = _get_node(path.get_concatenated_names());
 	if (!node) {
 		return false;
 	}
@@ -1370,7 +1374,7 @@ void AsosdotGraphEditor::_insert_keys() {
 		}
 		before[track] = _read_track(track);
 		LocalVector<TrackKey> keys(before[track]);
-		const double time = track_editor ? track_editor->snap_time(play_position) : play_position;
+		const double time = host ? host->graph_snap_time(play_position) : play_position;
 		for (uint32_t k = 0; k < keys.size(); k++) {
 			if (Math::abs(keys[k].time - time) < 1e-5) {
 				keys.remove_at(k);
@@ -1419,8 +1423,8 @@ void AsosdotGraphEditor::_set_interpolation(int p_option) {
 	if (read_only || selection.is_empty()) {
 		return;
 	}
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Set Keyframe Interpolation"), UndoRedo::MERGE_DISABLE, animation.ptr());
+	Action action(this, TTR("Set Keyframe Interpolation"));
+	Action *undo_redo = &action;
 	HashMap<int, LocalVector<TrackKey>> before;
 	HashMap<int, LocalVector<TrackKey>> after;
 	bool constant_bezier = false;
@@ -1464,8 +1468,8 @@ void AsosdotGraphEditor::_set_easing(int p_option) {
 	if (read_only || selection.is_empty()) {
 		return;
 	}
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Set Keyframe Easing"), UndoRedo::MERGE_DISABLE, animation.ptr());
+	Action action(this, TTR("Set Keyframe Easing"));
+	Action *undo_redo = &action;
 	HashMap<int, LocalVector<TrackKey>> before;
 	HashMap<int, LocalVector<TrackKey>> after;
 	HashSet<Pair<int, int>> done;
@@ -1675,7 +1679,7 @@ void AsosdotGraphEditor::_convert_to_bezier() {
 				if (path.get_subname_count() > 0) {
 					// A bone's pose is a property of its skeleton, by index. Its rotation is a
 					// quaternion there, which curves of their own can't keep whole, so it stays.
-					Skeleton3D *skeleton = root ? Object::cast_to<Skeleton3D>(root->get_node_or_null(NodePath(node_path))) : nullptr;
+					Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(_get_node(node_path));
 					const int bone = skeleton ? skeleton->find_bone(path.get_concatenated_subnames()) : -1;
 					if (bone < 0 || rotation) {
 						skipped++;
@@ -1764,8 +1768,8 @@ void AsosdotGraphEditor::_convert_to_bezier() {
 	};
 	conversions.sort_custom<ByTrackDescending>();
 
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Convert to Bezier Curves"), UndoRedo::MERGE_DISABLE, animation.ptr());
+	Action action(this, TTR("Convert to Bezier Curves"));
+	Action *undo_redo = &action;
 	LocalVector<int> order;
 	for (int i = 0; i < animation->get_track_count(); i++) {
 		order.push_back(i);
@@ -1891,8 +1895,8 @@ bool AsosdotGraphEditor::_handle_at(const Vector2 &p_pos, Selected &r_key, int &
 			}
 			const Vector2 point(_time_to_x(key.time), _value_to_y(i, key.value));
 			const double scale = _value_per_pixel_for(i);
-			const Vector2 in_point = point + Vector2(key.in_handle.x * timeline->get_zoom_scale(), -key.in_handle.y / scale);
-			const Vector2 out_point = point + Vector2(key.out_handle.x * timeline->get_zoom_scale(), -key.out_handle.y / scale);
+			const Vector2 in_point = point + Vector2(key.in_handle.x * host->graph_get_zoom(), -key.in_handle.y / scale);
+			const Vector2 out_point = point + Vector2(key.out_handle.x * host->graph_get_zoom(), -key.out_handle.y / scale);
 			if (in_point.distance_to(p_pos) < pick) {
 				r_key = probe;
 				r_side = -1;
@@ -2140,12 +2144,12 @@ void AsosdotGraphEditor::_frame(bool p_selected_only, bool p_fit_time) {
 	value_per_pixel = (high - low) / MAX(view->get_size().y * 0.8, 10.0);
 	if (p_selected_only && p_fit_time) {
 		// Brings the selection into view; the timeline's zoom stays as it is.
-		const double visible_time = (view->get_size().x - _list_width()) / timeline->get_zoom_scale();
-		if (first < timeline->get_value() || last > timeline->get_value() + visible_time) {
-			timeline->set_value(MAX(0.0, (first + last) * 0.5 - visible_time * 0.5));
+		const double visible_time = (view->get_size().x - _list_width()) / host->graph_get_zoom();
+		if (first < host->graph_get_scroll() || last > host->graph_get_scroll() + visible_time) {
+			host->graph_set_scroll(MAX(0.0, (first + last) * 0.5 - visible_time * 0.5));
 		}
 	} else if (p_fit_time) {
-		timeline->auto_fit();
+		host->graph_fit();
 	}
 	framed_once = true;
 	view->queue_redraw();
@@ -2210,8 +2214,8 @@ void AsosdotGraphEditor::_menu_option(int p_option) {
 			sidebar_button->set_pressed(!sidebar_button->is_pressed());
 			break;
 		case VIEW_DOPE_SHEET:
-			if (track_editor) {
-				track_editor->toggle_graph_editor();
+			if (host) {
+				host->graph_toggle_dope_sheet();
 			}
 			break;
 		case SELECT_ALL:
@@ -2353,7 +2357,7 @@ void AsosdotGraphEditor::_update_sidebar() {
 	}
 	_cache_curves();
 	const bool bezier = animation->track_get_type(active.track) == Animation::TYPE_BEZIER;
-	const bool frames = timeline->is_using_fps() && animation->get_step() > 0.0;
+	const bool frames = host->graph_uses_frames() && animation->get_step() > 0.0;
 	sidebar_channel->set_text(groups[channels[channel].group].label + "  " + channels[channel].label);
 	sidebar_time->set_suffix(frames ? TTR("f") : TTR("s"));
 	sidebar_time->set_step(frames ? 1.0 : 0.001);
@@ -2402,7 +2406,7 @@ void AsosdotGraphEditor::_sidebar_changed(double p_value, int p_field) {
 	Selected moved = active;
 	switch (p_field) {
 		case FIELD_TIME: {
-			const bool frames = timeline->is_using_fps() && animation->get_step() > 0.0;
+			const bool frames = host->graph_uses_frames() && animation->get_step() > 0.0;
 			const double time = MAX(0.0, frames ? p_value * animation->get_step() : p_value);
 			TrackKey taken = edited;
 			keys.remove_at(key);
@@ -2464,8 +2468,8 @@ void AsosdotGraphEditor::_sidebar_option_changed(int p_index, int p_field) {
 	}
 	if (p_field == FIELD_INTERPOLATION) {
 		const Animation::InterpolationType type = p_index == 0 ? Animation::INTERPOLATION_NEAREST : (p_index == 1 ? Animation::INTERPOLATION_LINEAR : Animation::INTERPOLATION_CUBIC);
-		EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-		undo_redo->create_action(TTR("Set Keyframe Interpolation"), UndoRedo::MERGE_DISABLE, animation.ptr());
+		Action action(this, TTR("Set Keyframe Interpolation"));
+		Action *undo_redo = &action;
 		undo_redo->add_do_method(animation.ptr(), "track_set_interpolation_type", active.track, type);
 		undo_redo->add_undo_method(animation.ptr(), "track_set_interpolation_type", active.track, animation->track_get_interpolation_type(active.track));
 		undo_redo->commit_action();
@@ -2494,15 +2498,15 @@ void AsosdotGraphEditor::_draw_view() {
 	const Color font_color = get_theme_color(SceneStringName(font_color), SNAME("Label"));
 	view->draw_rect(Rect2(list_width, 0, size.x - list_width, size.y), background);
 
-	if (animation.is_null() || !timeline) {
+	if (animation.is_null() || !host) {
 		view->draw_string(font, Point2(list_width + 12 * EDSCALE, size.y * 0.5), TTR("Pick an animation to see its curves."), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, font_color * Color(1, 1, 1, 0.6));
 		return;
 	}
 	_update_channels();
 	_cache_curves();
 	// Samples hold for this zoom, scroll and width; changing any of them samples the curves again.
-	uint32_t view_hash = hash_murmur3_one_double(timeline->get_value());
-	view_hash = hash_murmur3_one_double(timeline->get_zoom_scale(), view_hash);
+	uint32_t view_hash = hash_murmur3_one_double(host->graph_get_scroll());
+	view_hash = hash_murmur3_one_double(host->graph_get_zoom(), view_hash);
 	view_hash = hash_murmur3_one_float(size.x, view_hash);
 	view_hash = hash_murmur3_one_float(list_width, view_hash);
 	if (view_hash != samples_view_hash) {
@@ -2516,8 +2520,8 @@ void AsosdotGraphEditor::_draw_view() {
 	}
 	// The timeline's zoom and name column are worked out each time they're asked for, so a draw
 	// asks once; the curves have thousands of points.
-	const float zoom = timeline->get_zoom_scale();
-	const double time_origin = timeline->get_value();
+	const float zoom = host->graph_get_zoom();
+	const double time_origin = host->graph_get_scroll();
 	auto time_to_x = [&](double p_time) -> float {
 		return (p_time - time_origin) * zoom + list_width;
 	};
@@ -2532,6 +2536,7 @@ void AsosdotGraphEditor::_draw_view() {
 	if (end_x < size.x) {
 		view->draw_rect(Rect2(MAX(end_x, list_width), 0, size.x - MAX(end_x, list_width), size.y), outside);
 	}
+	host->graph_draw_background(view, list_width);
 
 	// Time grid, on frames when the animation has a step.
 	const Color grid_minor = font_color * Color(1, 1, 1, 0.05);
@@ -2699,7 +2704,7 @@ Ref<Texture2D> AsosdotGraphEditor::_get_key_texture() {
 }
 
 void AsosdotGraphEditor::_draw_playhead() {
-	if (animation.is_null() || !timeline) {
+	if (animation.is_null() || !host) {
 		return;
 	}
 	const float x = _time_to_x(play_position);
@@ -2867,7 +2872,7 @@ bool AsosdotGraphEditor::_handle_shortcut(const Ref<InputEvent> &p_event) {
 }
 
 void AsosdotGraphEditor::_view_gui_input(const Ref<InputEvent> &p_event) {
-	if (animation.is_null() || !timeline) {
+	if (animation.is_null() || !host) {
 		return;
 	}
 	if (_handle_shortcut(p_event)) {
@@ -2977,7 +2982,7 @@ void AsosdotGraphEditor::_view_gui_input(const Ref<InputEvent> &p_event) {
 				} else if (mb->is_shift_pressed()) {
 					value_center += (mb->get_button_index() == MouseButton::WHEEL_UP ? 1 : -1) * 40 * EDSCALE * value_per_pixel;
 				} else {
-					timeline->_zoom_callback(factor, Vector2(position.x, 0), p_event);
+					host->graph_zoom(factor, position.x, p_event);
 				}
 				view->queue_redraw();
 				view->accept_event();
@@ -3117,7 +3122,7 @@ void AsosdotGraphEditor::_view_gui_input(const Ref<InputEvent> &p_event) {
 		if (mode == MODE_PAN) {
 			const Vector2 delta = position - drag_from;
 			drag_from = position;
-			timeline->set_value(timeline->get_value() - delta.x / timeline->get_zoom_scale());
+			host->graph_set_scroll(host->graph_get_scroll() - delta.x / host->graph_get_zoom());
 			value_center += delta.y * value_per_pixel;
 			view->queue_redraw();
 		} else if (mode == MODE_GRAB || mode == MODE_SCALE) {
@@ -3149,7 +3154,7 @@ void AsosdotGraphEditor::_view_gui_input(const Ref<InputEvent> &p_event) {
 void AsosdotGraphEditor::_insert_key_at(int p_channel, double p_time, double p_value) {
 	const int track = channels[p_channel].track;
 	Variant value;
-	const double time = MAX(0.0, track_editor ? double(track_editor->snap_time(p_time)) : p_time);
+	const double time = MAX(0.0, host ? double(host->graph_snap_time(p_time)) : p_time);
 	const double saved_position = play_position;
 	play_position = time;
 	const bool found = _value_at_playhead(track, value);
@@ -3200,14 +3205,94 @@ void AsosdotGraphEditor::_insert_key_at(int p_channel, double p_time, double p_v
 	_update_status();
 }
 
+/// Hosts.
+
+namespace {
+
+// The Animation panel: its timeline above the curves, its snapping, the editor's undo.
+class PanelGraphHost : public AsosdotGraphHost {
+public:
+	AnimationTrackEditor *track_editor = nullptr;
+	AnimationTimelineEdit *timeline = nullptr;
+
+	float graph_get_name_width() const override { return timeline->get_name_limit(); }
+	double graph_get_scroll() const override { return timeline->get_value(); }
+	void graph_set_scroll(double p_time) override { timeline->set_value(p_time); }
+	double graph_get_zoom() const override { return timeline->get_zoom_scale(); }
+	void graph_zoom(float p_factor, float p_x, const Ref<InputEvent> &p_event) override { AsosdotGraphEditor::zoom_panel_timeline(timeline, p_factor, p_x, p_event); }
+	void graph_fit() override { timeline->auto_fit(); }
+	bool graph_uses_frames() const override { return timeline->is_using_fps(); }
+	double graph_snap_time(double p_time) const override { return track_editor ? double(track_editor->snap_time(p_time)) : p_time; }
+	void graph_toggle_dope_sheet() override {
+		if (track_editor) {
+			track_editor->toggle_graph_editor();
+		}
+	}
+};
+
+} // namespace
+
+AsosdotGraphEditor::Action::Action(AsosdotGraphEditor *p_editor, const String &p_name) {
+	editor = p_editor;
+	name = p_name;
+	own_history = editor->host && editor->host->graph_keeps_history();
+	if (!own_history) {
+		EditorUndoRedoManager::get_singleton()->create_action(p_name, UndoRedo::MERGE_DISABLE, editor->animation.ptr());
+	}
+}
+
+void AsosdotGraphEditor::Action::commit_action() {
+	if (!own_history) {
+		EditorUndoRedoManager::get_singleton()->commit_action();
+		return;
+	}
+	// A drag has moved the keys already: back to how they were, so the host records the edit
+	// from there.
+	for (const Callable &call : undo_calls) {
+		call.call();
+	}
+	editor->host->graph_begin_edit();
+	for (const Callable &call : do_calls) {
+		call.call();
+	}
+	editor->host->graph_commit_edit(name);
+}
+
+void AsosdotGraphEditor::zoom_panel_timeline(AnimationTimelineEdit *p_timeline, float p_factor, float p_x, const Ref<InputEvent> &p_event) {
+	p_timeline->_zoom_callback(p_factor, Vector2(p_x, 0), p_event);
+}
+
+Node *AsosdotGraphEditor::_get_node(const String &p_node_path) const {
+	if (host && host->graph_resolves_nodes()) {
+		return host->graph_get_node(NodePath(p_node_path));
+	}
+	return root ? root->get_node_or_null(NodePath(p_node_path)) : nullptr;
+}
+
 /// Public.
 
 void AsosdotGraphEditor::set_track_editor(AnimationTrackEditor *p_editor) {
 	track_editor = p_editor;
+	static_cast<PanelGraphHost *>(panel_host)->track_editor = p_editor;
 }
 
 void AsosdotGraphEditor::set_timeline(AnimationTimelineEdit *p_timeline) {
 	timeline = p_timeline;
+	static_cast<PanelGraphHost *>(panel_host)->timeline = p_timeline;
+	if (!host) {
+		host = panel_host;
+	}
+}
+
+void AsosdotGraphEditor::set_host(AsosdotGraphHost *p_host) {
+	host = p_host ? p_host : (timeline ? panel_host : nullptr);
+	channels_hash = 0;
+	samples_view_hash = 0;
+	track_samples.clear();
+	keys_dirty = true;
+	if (view) {
+		view->queue_redraw();
+	}
 }
 
 void AsosdotGraphEditor::set_animation(const Ref<Animation> &p_animation, bool p_read_only) {
@@ -3437,7 +3522,12 @@ static void _add_shortcut_item(PopupMenu *p_menu, const char *p_shortcut, int p_
 	p_menu->add_shortcut(ED_GET_SHORTCUT(p_shortcut), p_id);
 }
 
+AsosdotGraphEditor::~AsosdotGraphEditor() {
+	memdelete(static_cast<PanelGraphHost *>(panel_host));
+}
+
 AsosdotGraphEditor::AsosdotGraphEditor() {
+	panel_host = memnew(PanelGraphHost);
 	set_name(TTRC("Graph Editor"));
 	set_v_size_flags(SIZE_EXPAND_FILL);
 

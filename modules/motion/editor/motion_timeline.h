@@ -8,6 +8,7 @@
 
 #include "../motion_animation.h"
 
+#include "editor/animation/animation_graph_editor.h"
 #include "scene/gui/control.h"
 
 class HScrollBar;
@@ -17,7 +18,8 @@ class VScrollBar;
 // One flat timeline under the viewer: the ruler, then fixed lanes for shots, sounds, subtitles,
 // events (calls and transmissions) and on/off switches, then the key rows of the elements that
 // are selected (or of all, with Show All). Two levels at most: an element and its tracks.
-class MotionTimeline : public Control {
+// In the Graph view it is the ruler alone, over the curves, and their host: they share its time.
+class MotionTimeline : public Control, public AsosdotGraphHost {
 	GDCLASS(MotionTimeline, Control);
 
 public:
@@ -91,6 +93,9 @@ private:
 	double scroll_time = 0.0;
 	float scroll_y = 0.0;
 	bool show_all = false;
+	bool ruler_only = false;
+	uint32_t filter_version = 0;
+	bool graph_editing = false;
 
 	LocalVector<Row> rows;
 	float content_height = 0.0;
@@ -133,7 +138,7 @@ private:
 	void _apply_switch_drag(double p_delta);
 	void _finish_drag(bool p_commit);
 	void _draw_timeline();
-	void _draw_time_selection_band(float p_name_width, float p_ruler, float p_right, float p_bottom);
+	void _draw_time_selection_band(CanvasItem *p_canvas, float p_name_width, float p_top, float p_right, float p_bottom);
 	void _draw_time_selection_handles(float p_name_width, float p_ruler, float p_right);
 	void _draw_waveform(const Ref<Resource> &p_stream, const Rect2 &p_rect, double p_clip_in, double p_pitch, const Color &p_color);
 	void _preview_updated(ObjectID p_id);
@@ -160,6 +165,29 @@ public:
 	void delete_selection();
 	bool has_selection() const;
 	void ensure_playhead_visible();
+	// The Graph view: the timeline shrinks to its ruler.
+	void set_ruler_only(bool p_ruler_only);
+	bool is_ruler_only() const { return ruler_only; }
+
+	// AsosdotGraphHost.
+	virtual float graph_get_name_width() const override { return _name_width(); }
+	virtual double graph_get_scroll() const override { return scroll_time; }
+	virtual void graph_set_scroll(double p_time) override;
+	virtual double graph_get_zoom() const override { return px_per_sec; }
+	virtual void graph_zoom(float p_factor, float p_x, const Ref<InputEvent> &p_event) override;
+	virtual void graph_fit() override;
+	virtual bool graph_uses_frames() const override { return true; }
+	virtual double graph_snap_time(double p_time) const override;
+	virtual void graph_toggle_dope_sheet() override;
+	virtual bool graph_shows_track(int p_track) const override;
+	virtual uint32_t graph_get_filter_hash() const override { return filter_version * 2 + (show_all ? 1 : 0); }
+	virtual Node *graph_get_node(const NodePath &p_path) const override;
+	virtual bool graph_resolves_nodes() const override { return true; }
+	virtual void graph_draw_background(Control *p_view, float p_left) override;
+	virtual bool graph_keeps_history() const override { return true; }
+	virtual void graph_begin_edit() override;
+	virtual void graph_commit_edit(const String &p_action) override;
+
 	Dictionary get_layout() const;
 	void set_layout(const Dictionary &p_layout);
 

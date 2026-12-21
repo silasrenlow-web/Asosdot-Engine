@@ -148,8 +148,9 @@ void MotionTimeline::_pack_lanes(const Ref<MotionAnimation> &p_motion, MotionAni
 void MotionTimeline::_build_rows() {
 	rows.clear();
 	content_height = 0.0;
+	filter_version++;
 	const Ref<MotionAnimation> motion = workspace ? workspace->get_motion() : Ref<MotionAnimation>();
-	if (motion.is_null()) {
+	if (motion.is_null() || ruler_only) {
 		return;
 	}
 	const float rh = _row_height();
@@ -1072,7 +1073,7 @@ void MotionTimeline::_draw_timeline() {
 	const float name_width = _name_width();
 	const float ruler = _ruler_height();
 	const float rh = _row_height();
-	const float scrollbar = h_scroll->get_minimum_size().height;
+	const float scrollbar = h_scroll->is_visible() ? h_scroll->get_minimum_size().height : 0.0f;
 	const float bottom = size.height - scrollbar;
 	const float right = size.width - (v_scroll->is_visible() ? v_scroll->get_minimum_size().width : 0.0);
 
@@ -1360,7 +1361,7 @@ void MotionTimeline::_draw_timeline() {
 		}
 	}
 	draw_line(Point2(name_width, ruler), Point2(name_width, bottom), line * Color(1, 1, 1, 3));
-	_draw_time_selection_band(name_width, ruler, right, bottom);
+	_draw_time_selection_band(this, name_width, ruler, right, bottom);
 
 	// The ruler.
 	draw_rect(Rect2(0, 0, size.width, ruler), base);
@@ -1408,7 +1409,7 @@ void MotionTimeline::_draw_timeline() {
 	}
 }
 
-void MotionTimeline::_draw_time_selection_band(float p_name_width, float p_ruler, float p_right, float p_bottom) {
+void MotionTimeline::_draw_time_selection_band(CanvasItem *p_canvas, float p_name_width, float p_ruler, float p_right, float p_bottom) {
 	const MotionTimeSelection &selection = workspace->get_time_selection();
 	if (!selection.active) {
 		return;
@@ -1424,20 +1425,20 @@ void MotionTimeline::_draw_time_selection_band(float p_name_width, float p_ruler
 	if (x[1] > x[0]) {
 		const Vector<Point2> points = { Point2(x[0], p_ruler), Point2(x[1], p_ruler), Point2(x[1], p_bottom), Point2(x[0], p_bottom) };
 		const Vector<Color> colors = { none, full, full, none };
-		draw_polygon(points, colors);
+		p_canvas->draw_polygon(points, colors);
 	}
 	if (x[2] > x[1]) {
-		draw_rect(Rect2(x[1], p_ruler, x[2] - x[1], p_bottom - p_ruler), full);
+		p_canvas->draw_rect(Rect2(x[1], p_ruler, x[2] - x[1], p_bottom - p_ruler), full);
 	}
 	if (x[3] > x[2]) {
 		const Vector<Point2> points = { Point2(x[2], p_ruler), Point2(x[3], p_ruler), Point2(x[3], p_bottom), Point2(x[2], p_bottom) };
 		const Vector<Color> colors = { full, none, none, full };
-		draw_polygon(points, colors);
+		p_canvas->draw_polygon(points, colors);
 	}
 	const Color edge = accent * Color(1, 1, 1, 0.45);
 	for (int i = 1; i <= 2; i++) {
 		if (x[i] > p_name_width && x[i] < p_right) {
-			draw_line(Point2(x[i], p_ruler), Point2(x[i], p_bottom), edge);
+			p_canvas->draw_line(Point2(x[i], p_ruler), Point2(x[i], p_bottom), edge);
 		}
 	}
 }
@@ -1521,6 +1522,89 @@ void MotionTimeline::ensure_playhead_visible() {
 		_update_scrollbars();
 	}
 	queue_redraw();
+}
+
+// The Graph view.
+
+void MotionTimeline::set_ruler_only(bool p_ruler_only) {
+	if (ruler_only == p_ruler_only) {
+		return;
+	}
+	ruler_only = p_ruler_only;
+	if (drag != DRAG_NONE) {
+		_finish_drag(false);
+	}
+	h_scroll->set_visible(!ruler_only);
+	set_custom_minimum_size(Size2(0, ruler_only ? _ruler_height() : 160 * EDSCALE));
+	set_v_size_flags(ruler_only ? SIZE_FILL : SIZE_EXPAND_FILL);
+	scroll_y = 0.0;
+	update_rows();
+}
+
+void MotionTimeline::graph_set_scroll(double p_time) {
+	scroll_time = MAX(0.0, p_time);
+	_update_scrollbars();
+	queue_redraw();
+}
+
+void MotionTimeline::graph_zoom(float p_factor, float p_x, const Ref<InputEvent> &p_event) {
+	const double at = _x_to_time(p_x);
+	px_per_sec = CLAMP(px_per_sec * p_factor, 5.0f, 4000.0f);
+	scroll_time = MAX(0.0, at - (p_x - _name_width()) / px_per_sec);
+	_update_scrollbars();
+	queue_redraw();
+}
+
+void MotionTimeline::graph_fit() {
+	const Ref<MotionAnimation> motion = workspace ? workspace->get_motion() : Ref<MotionAnimation>();
+	const double length = motion.is_valid() ? MAX(0.1, motion->get_length()) : 1.0;
+	px_per_sec = CLAMP(float((get_size().width - _name_width()) * 0.95 / length), 5.0f, 4000.0f);
+	scroll_time = 0.0;
+	_update_scrollbars();
+	queue_redraw();
+}
+
+double MotionTimeline::graph_snap_time(double p_time) const {
+	return workspace ? workspace->snap_time(p_time) : p_time;
+}
+
+void MotionTimeline::graph_toggle_dope_sheet() {
+	if (workspace) {
+		workspace->set_graph_view(false);
+	}
+}
+
+bool MotionTimeline::graph_shows_track(int p_track) const {
+	const Ref<MotionAnimation> motion = workspace ? workspace->get_motion() : Ref<MotionAnimation>();
+	if (motion.is_null()) {
+		return false;
+	}
+	if (show_all) {
+		return true;
+	}
+	const StringName element = motion->get_track_element(p_track);
+	return !String(element).is_empty() && workspace->is_element_shown(element) && workspace->is_track_shown(p_track);
+}
+
+Node *MotionTimeline::graph_get_node(const NodePath &p_path) const {
+	return workspace ? workspace->get_track_node(p_path) : nullptr;
+}
+
+void MotionTimeline::graph_draw_background(Control *p_view, float p_left) {
+	if (workspace) {
+		_draw_time_selection_band(p_view, p_left, 0.0f, p_view->get_size().width, p_view->get_size().height);
+	}
+}
+
+void MotionTimeline::graph_begin_edit() {
+	graph_editing = workspace && workspace->begin_edit();
+}
+
+void MotionTimeline::graph_commit_edit(const String &p_action) {
+	if (graph_editing) {
+		graph_editing = false;
+		workspace->commit_edit(p_action);
+	}
 }
 
 Dictionary MotionTimeline::get_layout() const {

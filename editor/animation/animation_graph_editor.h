@@ -10,6 +10,7 @@
 #pragma once
 
 #include "core/templates/rb_set.h"
+#include "editor/editor_undo_redo_manager.h"
 #include "scene/gui/box_container.h"
 #include "scene/resources/animation.h"
 
@@ -23,6 +24,45 @@ class OptionButton;
 class PanelContainer;
 class PopupMenu;
 class SpinBox;
+
+class InputEvent;
+
+// What the Graph Editor sits under: the time axis it shares with a ruler above it, snapping, and
+// for a host that keeps its own history (the Motion tab), the undo of its edits. The Animation
+// panel's timeline is one; the Motion tab's timeline is another.
+class AsosdotGraphHost {
+public:
+	virtual ~AsosdotGraphHost() {}
+
+	// Width of the column left of the curves, so their times line up with the ruler's.
+	virtual float graph_get_name_width() const = 0;
+	// The time at the curves' left edge, and pixels per second.
+	virtual double graph_get_scroll() const = 0;
+	virtual void graph_set_scroll(double p_time) = 0;
+	virtual double graph_get_zoom() const = 0;
+	// Zooms time by a factor, keeping the time under p_x where it is.
+	virtual void graph_zoom(float p_factor, float p_x, const Ref<InputEvent> &p_event) = 0;
+	// Fits the whole animation in.
+	virtual void graph_fit() = 0;
+	virtual bool graph_uses_frames() const = 0;
+	virtual double graph_snap_time(double p_time) const = 0;
+	virtual void graph_toggle_dope_sheet() {}
+
+	// Which tracks have curves, and a number that changes when that answer may.
+	virtual bool graph_shows_track(int p_track) const { return true; }
+	virtual uint32_t graph_get_filter_hash() const { return 0; }
+	// The node a track's node path names; nullptr to look it up from the editor's root.
+	virtual Node *graph_get_node(const NodePath &p_path) const { return nullptr; }
+	virtual bool graph_resolves_nodes() const { return false; }
+
+	// Drawn behind the curves, after the background: p_left is where the curves start.
+	virtual void graph_draw_background(Control *p_view, float p_left) {}
+
+	// A host with its own history: the edit is made between these two, and is one undo step there.
+	virtual bool graph_keeps_history() const { return false; }
+	virtual void graph_begin_edit() {}
+	virtual void graph_commit_edit(const String &p_action) {}
+};
 
 class AsosdotGraphEditor : public VBoxContainer {
 	GDCLASS(AsosdotGraphEditor, VBoxContainer);
@@ -220,6 +260,9 @@ private:
 
 	AnimationTrackEditor *track_editor = nullptr;
 	AnimationTimelineEdit *timeline = nullptr;
+	// The Animation panel's timeline as a host, until another host is set.
+	AsosdotGraphHost *panel_host = nullptr;
+	AsosdotGraphHost *host = nullptr;
 	Ref<Animation> animation;
 	Node *root = nullptr;
 	bool read_only = false;
@@ -355,12 +398,45 @@ private:
 	int _find_key(const Selected &p_selected) const;
 	bool _value_at_playhead(int p_track, Variant &r_value) const;
 
+	// An undoable edit: through the editor's undo, or for a host with its own history, made at once
+	// with the host recording it.
+	class Action {
+		AsosdotGraphEditor *editor = nullptr;
+		String name;
+		bool own_history = false;
+		LocalVector<Callable> do_calls;
+		LocalVector<Callable> undo_calls;
+
+	public:
+		template <typename... VarArgs>
+		void add_do_method(Object *p_object, const StringName &p_method, VarArgs... p_args) {
+			if (own_history) {
+				do_calls.push_back(Callable(p_object, p_method).bind(p_args...));
+			} else {
+				EditorUndoRedoManager::get_singleton()->add_do_method(p_object, p_method, p_args...);
+			}
+		}
+		template <typename... VarArgs>
+		void add_undo_method(Object *p_object, const StringName &p_method, VarArgs... p_args) {
+			if (own_history) {
+				undo_calls.push_back(Callable(p_object, p_method).bind(p_args...));
+			} else {
+				EditorUndoRedoManager::get_singleton()->add_undo_method(p_object, p_method, p_args...);
+			}
+		}
+		void commit_action();
+
+		Action(AsosdotGraphEditor *p_editor, const String &p_name);
+	};
+	friend class Action;
+	Node *_get_node(const String &p_node_path) const;
+
 	// Editing.
 	LocalVector<TrackKey> _read_track(int p_track) const;
 	void _write_track(int p_track, const LocalVector<TrackKey> &p_keys);
 	void _set_track_keys(const Ref<Animation> &p_animation, int p_track, const Array &p_keys);
 	Array _track_keys_to_array(const LocalVector<TrackKey> &p_keys) const;
-	void _add_track_ops(EditorUndoRedoManager *p_undo_redo, const HashMap<int, LocalVector<TrackKey>> &p_before, const HashMap<int, LocalVector<TrackKey>> &p_after);
+	void _add_track_ops(Action *p_undo_redo, const HashMap<int, LocalVector<TrackKey>> &p_before, const HashMap<int, LocalVector<TrackKey>> &p_after);
 	void _commit_tracks(const String &p_action, const HashMap<int, LocalVector<TrackKey>> &p_before, const HashMap<int, LocalVector<TrackKey>> &p_after);
 	static void _auto_handles(LocalVector<TrackKey> &r_keys, int p_index);
 	static void _vector_handles(LocalVector<TrackKey> &r_keys, int p_index);
@@ -421,6 +497,12 @@ protected:
 public:
 	void set_track_editor(AnimationTrackEditor *p_editor);
 	void set_timeline(AnimationTimelineEdit *p_timeline);
+	// Another time axis than the Animation panel's timeline, such as the Motion tab's. nullptr goes
+	// back to the panel's.
+	void set_host(AsosdotGraphHost *p_host);
+	AsosdotGraphHost *get_host() const { return host; }
+	// The Animation panel's timeline zooms only through its friends.
+	static void zoom_panel_timeline(AnimationTimelineEdit *p_timeline, float p_factor, float p_x, const Ref<InputEvent> &p_event);
 	void set_animation(const Ref<Animation> &p_animation, bool p_read_only);
 	void set_root(Node *p_root);
 	void set_play_position(float p_position);
@@ -443,4 +525,5 @@ public:
 	void send_view_input(const Ref<InputEvent> &p_event);
 
 	AsosdotGraphEditor();
+	~AsosdotGraphEditor();
 };

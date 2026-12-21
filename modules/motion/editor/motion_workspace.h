@@ -12,6 +12,7 @@
 #include "editor/animation/animation_player_editor_plugin.h"
 #include "scene/gui/box_container.h"
 
+class AsosdotGraphEditor;
 class Button;
 class ConfirmationDialog;
 class EditorFileDialog;
@@ -119,6 +120,10 @@ private:
 	Button *show_all_button = nullptr;
 	MenuButton *event_menu = nullptr;
 	MenuButton *time_menu = nullptr;
+	Button *graph_button = nullptr;
+	AsosdotGraphEditor *graph = nullptr;
+	Ref<Animation> graph_animation;
+	bool graph_preview_queued = false;
 	MotionTimeSelection time_selection;
 	MotionTimeline *timeline = nullptr;
 
@@ -194,6 +199,10 @@ private:
 	void _event_menu_pressed(int p_id);
 	void _sound_chosen(const PackedStringArray &p_paths);
 	void _history_changed();
+	void _timeline_drawn();
+	void _set_graph_animation();
+	void _graph_animation_changed();
+	void _graph_playhead(float p_position, bool p_timeline_only);
 
 	// The time selection.
 	Node *_track_node(const NodePath &p_path) const;
@@ -269,6 +278,14 @@ public:
 	VBoxContainer *get_timeline_panel() const { return timeline_panel; }
 	MotionTimeline *get_timeline() const { return timeline; }
 	String get_subtitle_text() const;
+
+	// The Graph view: the shown tracks' numbers as curves under the ruler, instead of key rows.
+	void set_graph_view(bool p_graph);
+	int get_graph_curve_count() const;
+	bool is_graph_view() const;
+	AsosdotGraphEditor *get_graph_editor() const { return graph; }
+	// The node a track's path names: the element's node, then the path below it.
+	Node *get_track_node(const NodePath &p_path) const;
 
 	// The time selection: a key inside it changes the motion around the playhead with a falloff.
 	const MotionTimeSelection &get_time_selection() const { return time_selection; }

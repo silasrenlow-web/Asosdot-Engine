@@ -15,6 +15,7 @@
 #include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "editor/animation/animation_graph_editor.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/docks/inspector_dock.h"
 #include "editor/editor_node.h"
@@ -212,6 +213,11 @@ void MotionWorkspace::_changed() {
 	change_count++;
 	_update_title();
 	timeline->update_rows();
+	if (graph && graph->is_visible()) {
+		// An undo puts in another Animation.
+		_set_graph_animation();
+		graph->animation_changed();
+	}
 	if (item_edit->get_mode() != MotionItemEdit::MODE_NONE) {
 		item_edit->refresh();
 	}
@@ -1304,6 +1310,71 @@ void MotionWorkspace::popup_event_menu(const Point2 &p_screen_position) {
 	popup->popup();
 }
 
+// The Graph view.
+
+void MotionWorkspace::set_graph_view(bool p_graph) {
+	if (!graph) {
+		return;
+	}
+	if (graph_button->is_pressed() != p_graph) {
+		graph_button->set_pressed_no_signal(p_graph);
+	}
+	timeline->set_ruler_only(p_graph);
+	graph->set_visible(p_graph);
+	if (p_graph) {
+		_set_graph_animation();
+		graph->set_play_position(playhead);
+		graph->animation_changed();
+		graph->grab_view_focus();
+	}
+	timeline->queue_redraw();
+}
+
+void MotionWorkspace::_set_graph_animation() {
+	const Ref<Animation> animation = motion.is_valid() ? motion->get_animation() : Ref<Animation>();
+	const Callable changed = callable_mp(this, &MotionWorkspace::_graph_animation_changed);
+	if (graph_animation != animation) {
+		if (graph_animation.is_valid() && graph_animation->is_connected(CoreStringName(changed), changed)) {
+			graph_animation->disconnect_changed(changed);
+		}
+		graph_animation = animation;
+		if (graph_animation.is_valid()) {
+			graph_animation->connect_changed(changed);
+		}
+	}
+	graph->set_animation(animation, false);
+}
+
+void MotionWorkspace::_graph_animation_changed() {
+	// Keys dragged in the curves: the viewer follows them, once a frame.
+	if (is_graph_view()) {
+		graph_preview_queued = true;
+	}
+}
+
+bool MotionWorkspace::is_graph_view() const {
+	return graph && graph->is_visible();
+}
+
+int MotionWorkspace::get_graph_curve_count() const {
+	return graph ? graph->get_channel_labels().size() : 0;
+}
+
+void MotionWorkspace::_timeline_drawn() {
+	if (graph && graph->is_visible()) {
+		graph->set_play_position(playhead);
+		graph->update_view();
+	}
+}
+
+void MotionWorkspace::_graph_playhead(float p_position, bool p_timeline_only) {
+	set_playhead(snap_time(p_position));
+}
+
+Node *MotionWorkspace::get_track_node(const NodePath &p_path) const {
+	return _track_node(p_path);
+}
+
 // The time selection.
 
 Node *MotionWorkspace::_track_node(const NodePath &p_path) const {
@@ -1680,6 +1751,7 @@ Dictionary MotionWorkspace::get_layout() const {
 	layout["motion_path"] = controls->is_showing_path();
 	layout["onion_skin"] = controls->is_showing_onion();
 	layout["timeline"] = timeline->get_layout();
+	layout["graph"] = is_graph_view();
 	if (motion.is_valid() && !motion->get_path().is_empty() && !motion->get_path().contains("::")) {
 		layout["open"] = motion->get_path();
 	}
@@ -1694,6 +1766,7 @@ void MotionWorkspace::set_layout(const Dictionary &p_layout) {
 	path_button->set_pressed_no_signal(controls->is_showing_path());
 	onion_button->set_pressed_no_signal(controls->is_showing_onion());
 	timeline->set_layout(p_layout.get("timeline", Dictionary()));
+	set_graph_view(p_layout.get("graph", false));
 	show_all_button->set_pressed_no_signal(timeline->is_showing_all());
 	const String open = p_layout.get("open", String());
 	if (motion.is_null() && !open.is_empty() && ResourceLoader::exists(open)) {
@@ -1741,6 +1814,13 @@ void MotionWorkspace::_notification(int p_what) {
 		case NOTIFICATION_PROCESS: {
 			if (rebuild_queued) {
 				_update_preview();
+			}
+			if (graph_preview_queued) {
+				graph_preview_queued = false;
+				MotionPlayer *graph_preview = _get_preview();
+				if (graph_preview && graph_preview->is_active()) {
+					graph_preview->preview_rebuild(playhead);
+				}
 			}
 			MotionPlayer *preview = _get_preview();
 			Node *root = _get_scene_root();
@@ -1809,6 +1889,9 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_time_selection_shape", "shape"), &MotionWorkspace::set_time_selection_shape);
 	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
 	ClassDB::bind_method(D_METHOD("time_selection_operation", "operation"), &MotionWorkspace::time_selection_operation);
+	ClassDB::bind_method(D_METHOD("set_graph_view", "graph"), &MotionWorkspace::set_graph_view);
+	ClassDB::bind_method(D_METHOD("is_graph_view"), &MotionWorkspace::is_graph_view);
+	ClassDB::bind_method(D_METHOD("get_graph_editor"), &MotionWorkspace::get_graph_editor);
 }
 
 static Button *make_flat_button(const String &p_tooltip) {
@@ -1987,12 +2070,25 @@ MotionWorkspace::MotionWorkspace() {
 	}
 	timeline_bar->add_child(time_menu);
 	timeline_bar->move_child(time_menu, show_all_button->get_index());
+	graph_button = make_flat_button(TTRC("Graph: the shown tracks' numbers as curves, to shape how they move between keys. Ctrl+Tab in the curves, or the button, goes back to the keys."));
+	graph_button->set_text(TTRC("Graph"));
+	graph_button->set_toggle_mode(true);
+	timeline_bar->add_child(graph_button);
+	timeline_bar->move_child(graph_button, time_menu->get_index());
 	_update_time_menu();
 	timeline_panel->add_child(timeline_bar);
 	timeline = memnew(MotionTimeline);
 	timeline->set_workspace(this);
 	timeline_panel->add_child(timeline);
 	show_all_button->connect(SceneStringName(toggled), callable_mp(timeline, &MotionTimeline::set_show_all));
+	graph = memnew(AsosdotGraphEditor);
+	graph->set_v_size_flags(SIZE_EXPAND_FILL);
+	graph->set_host(timeline);
+	graph->hide();
+	graph->connect("timeline_changed", callable_mp(this, &MotionWorkspace::_graph_playhead));
+	timeline_panel->add_child(graph);
+	timeline->connect(SceneStringName(draw), callable_mp(this, &MotionWorkspace::_timeline_drawn));
+	graph_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::set_graph_view));
 	timeline_panel->hide();
 
 	// Dialogs.
