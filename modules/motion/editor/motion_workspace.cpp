@@ -249,6 +249,7 @@ void MotionWorkspace::_set_motion(const Ref<MotionAnimation> &p_motion) {
 	motion = p_motion;
 	change_count++;
 	time_selection.active = false;
+	worked_elements.clear();
 	controls->set_actor(StringName());
 	version = 0;
 	saved_version = 0;
@@ -472,6 +473,23 @@ bool MotionWorkspace::is_element_shown(const StringName &p_element) const {
 	return false;
 }
 
+void MotionWorkspace::_elements_worked_on(const HashSet<StringName> &p_elements) {
+	if (p_elements.is_empty()) {
+		return; // Nothing selected for now: the next selection decides.
+	}
+	bool shared = false;
+	for (const StringName &name : p_elements) {
+		if (worked_elements.has(name)) {
+			shared = true;
+			break;
+		}
+	}
+	if (!shared && !worked_elements.is_empty() && time_selection.active) {
+		clear_time_selection();
+	}
+	worked_elements = p_elements;
+}
+
 void MotionWorkspace::_element_tree_empty_clicked(const Vector2 &p_position, MouseButton p_button) {
 	if (p_button != MouseButton::LEFT) {
 		return;
@@ -556,6 +574,13 @@ void MotionWorkspace::_element_selected() {
 		return;
 	}
 	EditorSelection *selection = EditorNode::get_singleton()->get_editor_selection();
+	HashSet<StringName> picked;
+	for (TreeItem *item = element_tree->get_root() ? element_tree->get_root()->get_first_child() : nullptr; item; item = item->get_next()) {
+		if (item->is_selected(0)) {
+			picked.insert(item->get_metadata(0));
+		}
+	}
+	_elements_worked_on(picked);
 	updating_list = true;
 	selection->clear();
 	Node *last = nullptr;
@@ -642,7 +667,9 @@ void MotionWorkspace::_editor_selection_changed() {
 	// The elements the selected nodes are in: the nearest one around each (a character riding in a
 	// helicopter is the character's, not the helicopter's).
 	HashSet<StringName> owners;
-	for (Node *n : selected) {
+	// Every selected node, not only the top ones: a character selected with the helicopter it
+	// rides in is worked on too.
+	for (Node *n : EditorNode::get_singleton()->get_editor_selection()->get_full_selected_node_list()) {
 		NodePath sub;
 		const int element = _element_for_node(n, false, &sub);
 		if (element >= 0) {
@@ -650,6 +677,7 @@ void MotionWorkspace::_editor_selection_changed() {
 		}
 	}
 	_remember_applied(true);
+	_elements_worked_on(owners);
 	updating_list = true;
 	for (TreeItem *item = element_tree->get_root() ? element_tree->get_root()->get_first_child() : nullptr; item; item = item->get_next()) {
 		const bool on = owners.has(StringName(item->get_metadata(0)));
@@ -1900,6 +1928,24 @@ void MotionWorkspace::time_selection_edge_at_playhead(int p_handle) {
 	set_time_selection_value(selection);
 }
 
+void MotionWorkspace::change_time_selection_falloff(double p_amount, int p_side) {
+	if (motion.is_null() || !time_selection.active || p_amount == 0.0) {
+		return;
+	}
+	const double frame = 1.0 / MAX(1.0, motion->get_fps());
+	const double amount = SIGN(p_amount) * MAX(frame, Math::round(Math::abs(p_amount) / frame) * frame);
+	MotionTimeSelection selection = time_selection;
+	if (p_side <= 0) {
+		const double time = CLAMP(selection.times[MotionTimeSelection::RAMP_IN] - amount, 0.0, selection.times[MotionTimeSelection::HOLD_IN]);
+		selection.move_handle(MotionTimeSelection::RAMP_IN, time);
+	}
+	if (p_side != 0) {
+		const double time = CLAMP(selection.times[MotionTimeSelection::RAMP_OUT] + amount, selection.times[MotionTimeSelection::HOLD_OUT], motion->get_length());
+		selection.move_handle(MotionTimeSelection::RAMP_OUT, time);
+	}
+	set_time_selection_value(selection);
+}
+
 void MotionWorkspace::clear_time_selection() {
 	MotionTimeSelection selection = time_selection;
 	selection.active = false;
@@ -2748,6 +2794,7 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_time_selection", "ramp_in", "hold_in", "hold_out", "ramp_out"), &MotionWorkspace::set_time_selection);
 	ClassDB::bind_method(D_METHOD("clear_time_selection"), &MotionWorkspace::clear_time_selection);
 	ClassDB::bind_method(D_METHOD("time_selection_edge_at_playhead", "handle"), &MotionWorkspace::time_selection_edge_at_playhead);
+	ClassDB::bind_method(D_METHOD("change_time_selection_falloff", "amount", "side"), &MotionWorkspace::change_time_selection_falloff, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("get_time_selection_times"), &MotionWorkspace::get_time_selection_times);
 	ClassDB::bind_method(D_METHOD("set_time_selection_shape", "shape"), &MotionWorkspace::set_time_selection_shape);
 	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
@@ -2944,7 +2991,7 @@ MotionWorkspace::MotionWorkspace() {
 		guide_text->set_text(TTR("[b]1. Start.[/b] Open the level the cutscene plays in, then this tab. Cutscene > New Cutscene.\n\n"
 								 "[b]2. Bind.[/b] Select what moves (a character, a door, a camera) and press Bind. [b]+[/b] adds the cutscene's own camera, point or scene instance.\n\n"
 								 "[b]3. Pose and key.[/b] Move the playhead, then move or pose an element: with Auto Key on (the key button with the dot) it is keyed when you let go. A character's rig controls are listed under the elements: select one, move its handle. Motion Path and Onion Skin show where things go.\n\n"
-								 "[b]4. Falloff: change the motion, not a frame.[/b] Make a time selection: Shift+drag on the ruler, or [ and ] at the playhead (Shift+[ and Shift+] for the ramps). A pose made inside it changes the motion around the playhead, fading out through the ramps. Time Selection > Smooth (Alt+S) softens the motion in it. Alt+[ clears it.\n\n"
+								 "[b]4. Falloff: change the motion, not a frame.[/b] Make a time selection: Shift+drag on the ruler, or [ and ] at the playhead (Shift+[ and Shift+] for the ramps). A pose made inside it changes the motion around the playhead, fading out through the ramps. Shift+wheel over the timeline widens or narrows the fade (Ctrl+Shift+wheel: the side under the mouse). Time Selection > Smooth (Alt+S) softens the motion in it. Alt+[ clears it.\n\n"
 								 "[b]5. Shape the curves.[/b] Graph shows the shown tracks as curves (G grab, S scale, T interpolation, V handles).\n\n"
 								 "[b]6. Shots.[/b] Select a camera element and press the Shots lane's [b]+[/b]: from there on, that camera is on screen. Shot View looks through it. Pilot flies it with the view's navigation; Key keys it. The Monitor shows the shot while you work.\n\n"
 								 "[b]7. Sound, subtitles, events.[/b] Drop audio on the timeline. The Subtitles and Events lanes' [b]+[/b] add lines, method calls and transmissions.\n\n"
@@ -2975,7 +3022,7 @@ MotionWorkspace::MotionWorkspace() {
 	timeline_label->set_theme_type_variation("HeaderSmall");
 	timeline_bar->add_child(timeline_label);
 	Label *timeline_help = memnew(Label);
-	timeline_help->set_text(TTRC("Shift+drag the ruler, or [ and ], for a time selection with falloff. Ctrl+wheel zooms, middle drag pans, Delete removes."));
+	timeline_help->set_text(TTRC("Drag a box on empty space to select keys. Shift+drag the ruler, or [ and ], for a time selection; Shift+wheel widens its falloff. Ctrl+wheel zooms, middle drag pans."));
 	timeline_help->set_h_size_flags(SIZE_EXPAND_FILL);
 	timeline_help->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	timeline_help->set_modulate(Color(1, 1, 1, 0.55));

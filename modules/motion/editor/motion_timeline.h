@@ -82,6 +82,7 @@ private:
 		DRAG_PAN,
 		DRAG_TIME_NEW,
 		DRAG_TIME_HANDLE,
+		DRAG_BOX,
 	};
 
 	MotionWorkspace *workspace = nullptr;
@@ -117,6 +118,11 @@ private:
 	bool drag_moved = false;
 	LocalVector<KeyRef> drag_keys;
 	Pick press_pick;
+	// A box drawn on empty space selects the keys in it (Shift or Ctrl adds them).
+	Point2 box_from;
+	Point2 box_to;
+	bool box_add = false;
+	LocalVector<KeyRef> box_before;
 
 	float _name_width() const;
 	float _ruler_height() const;
@@ -137,6 +143,7 @@ private:
 	void _apply_item_drag(double p_delta);
 	void _apply_switch_drag(double p_delta);
 	void _finish_drag(bool p_commit);
+	void _select_box();
 	void _draw_timeline();
 	void _draw_time_selection_band(CanvasItem *p_canvas, float p_name_width, float p_top, float p_right, float p_bottom);
 	void _draw_time_selection_handles(float p_name_width, float p_ruler, float p_right);
@@ -149,6 +156,9 @@ protected:
 
 public:
 	bool is_dragging() const { return drag != DRAG_NONE; }
+	// Selects the keys in a box (control coordinates), as a mouse drag does.
+	void select_keys_in_box(const Rect2 &p_box, bool p_add);
+	int get_selected_key_count() const { return selected_keys.size(); }
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 	virtual String get_tooltip(const Point2 &p_pos) const override;
 	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;

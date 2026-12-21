@@ -625,9 +625,89 @@ void MotionTimeline::_apply_switch_drag(double p_delta) {
 	selected_switch_time = time;
 }
 
+void MotionTimeline::_select_box() {
+	selected_list = MotionAnimation::LIST_MAX;
+	selected_item = -1;
+	selected_switch = StringName();
+	selected_switch_time = -1.0;
+	selected_keys.clear();
+	if (box_add) {
+		selected_keys = box_before;
+	}
+	const Ref<MotionAnimation> motion = workspace->get_motion();
+	const Ref<Animation> animation = motion.is_valid() ? motion->get_animation() : Ref<Animation>();
+	if (animation.is_null()) {
+		return;
+	}
+	const Rect2 box = Rect2(box_from, Vector2()).expand(box_to);
+	const float ruler = _ruler_height();
+	const float name_width = _name_width();
+	const float key_reach = 4 * EDSCALE;
+	auto take = [&](int p_track) {
+		for (int k = 0; k < animation->track_get_key_count(p_track); k++) {
+			const double time = animation->track_get_key_time(p_track, k);
+			const float x = _time_to_x(time);
+			if (x >= name_width && x + key_reach >= box.position.x && x - key_reach <= box.get_end().x && !_is_key_selected(p_track, time)) {
+				selected_keys.push_back({ p_track, time });
+			}
+		}
+	};
+	for (const Row &row : rows) {
+		const float top = ruler + row.y - scroll_y;
+		if (top + row.height < box.position.y || top > box.get_end().y || top + row.height <= ruler) {
+			continue;
+		}
+		switch (row.kind) {
+			case ROW_TRACK:
+				if (row.index >= 0 && row.index < animation->get_track_count()) {
+					take(row.index);
+				}
+				break;
+			case ROW_ELEMENT:
+				// The element's summary keys: every key of its tracks at those times.
+				for (int t = 0; t < animation->get_track_count(); t++) {
+					if (!is_event_track(animation, t) && motion->get_track_element(t) == row.element) {
+						take(t);
+					}
+				}
+				break;
+			case ROW_EVENTS:
+				for (int t = 0; t < animation->get_track_count(); t++) {
+					if (is_event_track(animation, t)) {
+						take(t);
+					}
+				}
+				break;
+			default:
+				break;
+		}
+	}
+}
+
+void MotionTimeline::select_keys_in_box(const Rect2 &p_box, bool p_add) {
+	if (!workspace || workspace->get_motion().is_null()) {
+		return;
+	}
+	box_from = p_box.position;
+	box_to = p_box.get_end();
+	box_add = p_add;
+	box_before = selected_keys;
+	_select_box();
+	_inspect_selection();
+	queue_redraw();
+}
+
 void MotionTimeline::_finish_drag(bool p_commit) {
 	const DragMode was = drag;
 	drag = DRAG_NONE;
+	if (was == DRAG_BOX) {
+		if (!drag_moved && !box_add) {
+			// A click on empty space selects nothing.
+			clear_selection();
+		}
+		box_before.clear();
+		_inspect_selection();
+	}
 	if (was == DRAG_TIME_NEW && !drag_moved) {
 		// Shift+click on the ruler: no time selection.
 		workspace->clear_time_selection();
@@ -656,11 +736,22 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 	if (mb.is_valid()) {
 		if (mb->is_pressed() && (mb->get_button_index() == MouseButton::WHEEL_UP || mb->get_button_index() == MouseButton::WHEEL_DOWN)) {
 			const float direction = mb->get_button_index() == MouseButton::WHEEL_UP ? -1.0 : 1.0;
-			if (mb->is_command_or_control_pressed()) {
+			const bool falloff = mb->is_shift_pressed() && workspace->get_time_selection().active;
+			if (mb->is_command_or_control_pressed() && !falloff) {
 				// Zoom about the mouse.
 				const double at = _x_to_time(mb->get_position().x);
 				px_per_sec = CLAMP(px_per_sec * (direction < 0 ? 1.2 : 1.0 / 1.2), 5.0, 4000.0);
 				scroll_time = MAX(0.0, at - (mb->get_position().x - _name_width()) / px_per_sec);
+			} else if (falloff) {
+				// The falloff, as in SFM: wheel up widens the ramps, down narrows them, by about
+				// 8 pixels a notch (a frame at least). With Ctrl, only the ramp on the mouse's side.
+				const MotionTimeSelection &selection = workspace->get_time_selection();
+				int side = -1;
+				if (mb->is_command_or_control_pressed()) {
+					const double middle = (selection.times[MotionTimeSelection::HOLD_IN] + selection.times[MotionTimeSelection::HOLD_OUT]) * 0.5;
+					side = _x_to_time(mb->get_position().x) < middle ? 0 : 1;
+				}
+				workspace->change_time_selection_falloff(-direction * 8.0 * EDSCALE / px_per_sec, side);
 			} else if (mb->is_shift_pressed()) {
 				scroll_time = MAX(0.0, scroll_time + direction * 60.0 / px_per_sec);
 			} else {
@@ -700,8 +791,16 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 		drag_delta = 0.0;
 		const bool add = mb->is_shift_pressed() || mb->is_command_or_control_pressed();
 		switch (pick.kind) {
-			case PICK_NONE:
-				break;
+			case PICK_NONE: {
+				// Empty space: a box selects the keys in it.
+				if (mb->get_position().x >= _name_width() && mb->get_position().y >= _ruler_height()) {
+					drag = DRAG_BOX;
+					box_from = mb->get_position();
+					box_to = box_from;
+					box_add = add;
+					box_before = selected_keys;
+				}
+			} break;
 			case PICK_RULER: {
 				if (mb->is_shift_pressed()) {
 					// Shift+drag: a new time selection (a hold without ramps; drag its handles for them).
@@ -847,6 +946,16 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 			workspace->set_playhead(workspace->snap_time(_x_to_time(mm->get_position().x)));
 			return;
 		}
+		if (drag == DRAG_BOX) {
+			box_to = mm->get_position();
+			if (!drag_moved && box_from.distance_to(box_to) < 3 * EDSCALE) {
+				return;
+			}
+			drag_moved = true;
+			_select_box();
+			queue_redraw();
+			return;
+		}
 		if (drag == DRAG_TIME_NEW || drag == DRAG_TIME_HANDLE) {
 			const double time = CLAMP(workspace->snap_time(_x_to_time(mm->get_position().x)), 0.0, motion->get_length());
 			MotionTimeSelection selection = workspace->get_time_selection();
@@ -886,6 +995,12 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 		if (k->get_keycode() == Key::KEY_DELETE || k->get_keycode() == Key::BACKSPACE) {
 			delete_selection();
 			accept_event();
+		} else if (k->get_keycode() == Key::ESCAPE && drag == DRAG_BOX) {
+			// The selection from before the box.
+			selected_keys = box_before;
+			drag_moved = true;
+			_finish_drag(false);
+			accept_event();
 		} else if (k->get_keycode() == Key::ESCAPE && drag != DRAG_NONE) {
 			// Back to where the drag started.
 			if (drag == DRAG_KEYS || drag == DRAG_ITEM || drag == DRAG_ITEM_END || drag == DRAG_SWITCH_KEY) {
@@ -912,7 +1027,12 @@ String MotionTimeline::get_tooltip(const Point2 &p_pos) const {
 		case PICK_TIME_HANDLE:
 			return pick.index == MotionTimeSelection::HOLD_IN || pick.index == MotionTimeSelection::HOLD_OUT ? TTR("Where the hold starts or ends: an edit counts fully inside it. Its ramp moves along.") : TTR("Where the ramp ends: an edit fades out to nothing here.");
 		case PICK_RULER:
-			return TTR("Click or drag to move the playhead.\nShift+drag: a time selection, so a key changes the motion around it with a falloff. Shift+click clears it.");
+			return TTR("Click or drag to move the playhead.\nShift+drag: a time selection, so a key changes the motion around it with a falloff. Shift+click clears it.\nShift+wheel widens or narrows its falloff (Ctrl+Shift+wheel: the side under the mouse).");
+		case PICK_NONE:
+			if (pick.row >= 0 && p_pos.x >= _name_width()) {
+				return TTR("Drag a box to select the keys in it (Shift or Ctrl adds them). A click here selects nothing.");
+			}
+			break;
 		case PICK_ADD: {
 			switch (rows[pick.row].kind) {
 				case ROW_SHOTS:
@@ -1407,6 +1527,14 @@ void MotionTimeline::_draw_timeline() {
 		Vector<Point2> head = { Point2(px - w, 0), Point2(px + w, 0), Point2(px, w * 1.4) };
 		draw_colored_polygon(head, accent);
 	}
+
+	// The box being drawn.
+	if (drag == DRAG_BOX && drag_moved) {
+		Rect2 box = Rect2(box_from, Vector2()).expand(box_to);
+		box = box.intersection(Rect2(name_width, ruler, right - name_width, bottom - ruler));
+		draw_rect(box, accent * Color(1, 1, 1, 0.15));
+		draw_rect(box, accent, false, EDSCALE);
+	}
 }
 
 void MotionTimeline::_draw_time_selection_band(CanvasItem *p_canvas, float p_name_width, float p_ruler, float p_right, float p_bottom) {
@@ -1646,6 +1774,8 @@ void MotionTimeline::_notification(int p_what) {
 }
 
 void MotionTimeline::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("select_keys_in_box", "box", "add"), &MotionTimeline::select_keys_in_box);
+	ClassDB::bind_method(D_METHOD("get_selected_key_count"), &MotionTimeline::get_selected_key_count);
 }
 
 MotionTimeline::MotionTimeline() {

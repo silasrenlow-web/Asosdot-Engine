@@ -278,6 +278,10 @@ private:
 	void _after_commit();
 	void _key_live_changes(const LocalVector<LivePose> &p_changes);
 	void _element_tree_empty_clicked(const Vector2 &p_position, MouseButton p_button);
+	// The elements worked on last. Going to other ones clears the time selection: it was made
+	// for the motion of these.
+	HashSet<StringName> worked_elements;
+	void _elements_worked_on(const HashSet<StringName> &p_elements);
 	int _add_owned(MotionAnimation::ElementKind p_kind, const String &p_name, const Ref<PackedScene> &p_scene);
 	Transform3D _view_transform(float p_ahead) const;
 	int _ensure_track(const NodePath &p_path, Animation::TrackType p_type, const Variant &p_value);
@@ -422,6 +426,10 @@ public:
 	// Puts one of the four handles (MotionTimeSelection::Handle) at the playhead; without a
 	// selection, makes one there: a hold at the playhead with half-second ramps.
 	void time_selection_edge_at_playhead(int p_handle);
+	// Widens (positive) or narrows the ramps by p_amount seconds, snapped to frames (at least one
+	// frame), the hold staying where it is. p_side: -1 both ramps, 0 the one before the hold, 1 the
+	// one after it.
+	void change_time_selection_falloff(double p_amount, int p_side = -1);
 	PackedFloat64Array get_time_selection_times() const;
 	void set_time_selection_shape(int p_shape);
 	int get_time_selection_shape() const { return time_selection.shape; }

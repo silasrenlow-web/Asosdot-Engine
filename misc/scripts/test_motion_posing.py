@@ -10,7 +10,9 @@ motion path is sampled and while another bone is keyed, and a seek drops it. Wit
 bone or node moved by an undoable action is keyed at the playhead and kept through seeks, Tim rides
 along with the helicopter, and one undo takes the key away without keying it again. The motion
 path fills in over a few frames to a point each frame. Shift+K toggles Auto Key, [ and ] make a
-time selection at the playhead, Alt+[ clears it and Alt+S smooths."""
+time selection at the playhead, Alt+[ clears it and Alt+S smooths. A box dragged on empty timeline
+space selects the keys in it and a click there selects none. Going to another element clears the
+time selection; adding one, clicking off or coming back keeps it."""
 
 from __future__ import annotations
 
@@ -62,6 +64,39 @@ func press(p_key: Key, p_shift := false, p_alt := false) -> void:
 		event.pressed = pressed
 		get_viewport().push_input(event)
 		await frames(2)
+
+
+func mouse(p_at: Vector2, p_pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = p_pressed
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if p_pressed else 0
+	event.position = p_at
+	event.global_position = p_at
+	get_viewport().push_input(event)
+	await frames(2)
+
+
+func wheel(p_at: Vector2, p_button: MouseButton, p_shift: bool, p_ctrl := false) -> void:
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = p_button
+		event.pressed = pressed
+		event.shift_pressed = p_shift
+		event.ctrl_pressed = p_ctrl
+		event.position = p_at
+		event.global_position = p_at
+		get_viewport().push_input(event)
+	await frames(2)
+
+
+func drag_to(p_at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	event.position = p_at
+	event.global_position = p_at
+	get_viewport().push_input(event)
+	await frames(2)
 
 
 func add_bone(p_skeleton: Skeleton3D, p_name: String, p_parent: int, p_position: Vector3) -> int:
@@ -234,6 +269,28 @@ func _run() -> void:
 	await at(0.2)
 	await press(KEY_BRACKETLEFT, true)
 	check("Shift+[ starts the ramp at the playhead", ws.get_time_selection_times() == PackedFloat64Array([0.2, 1.0, 1.5, 2.0]), ws.get_time_selection_times())
+	# Shift+wheel over the timeline: the falloff.
+	var tl = EditorInterface.get_base_control().find_children("*", "MotionTimeline", true, false)[0]
+	var over: Vector2 = tl.get_global_rect().get_center()
+	await wheel(over, MOUSE_BUTTON_WHEEL_UP, true)
+	var wider: PackedFloat64Array = ws.get_time_selection_times()
+	check("Shift+wheel up widens both ramps, the hold staying", wider[0] < 0.2 - 0.01 and wider[3] >= 2.0 - 0.001 and is_equal_approx(wider[1], 1.0) and is_equal_approx(wider[2], 1.5), wider)
+	await wheel(over, MOUSE_BUTTON_WHEEL_DOWN, true)
+	await wheel(over, MOUSE_BUTTON_WHEEL_DOWN, true)
+	var narrower: PackedFloat64Array = ws.get_time_selection_times()
+	check("Shift+wheel down narrows them", narrower[0] > wider[0] + 0.01, [wider, narrower])
+	ws.set_time_selection(0.5, 1.0, 1.5, 2.0)
+	motion.length = 3.0
+	await wheel(over, MOUSE_BUTTON_WHEEL_UP, true, true)
+	var ctrl: PackedFloat64Array = ws.get_time_selection_times()
+	check("Ctrl+Shift+wheel widens one ramp only", (ctrl[0] < 0.5 - 0.01) != (ctrl[3] > 2.0 + 0.01) and is_equal_approx(ctrl[1], 1.0) and is_equal_approx(ctrl[2], 1.5), ctrl)
+	ws.set_time_selection(0.5, 1.0, 1.5, 2.0)
+	ws.change_time_selection_falloff(0.3, 0)
+	var one_side: PackedFloat64Array = ws.get_time_selection_times()
+	check("one side only: the ramp before the hold widens, the one after stays", is_equal_approx(one_side[0], 0.2) and is_equal_approx(one_side[3], 2.0), one_side)
+	ws.change_time_selection_falloff(5.0, -1)
+	check("the falloff stops at the cutscene's ends", is_equal_approx(ws.get_time_selection_times()[0], 0.0) and is_equal_approx(ws.get_time_selection_times()[3], 3.0), ws.get_time_selection_times())
+	motion.length = 2.0
 	await press(KEY_BRACKETLEFT, false, true)
 	check("Alt+[ clears the time selection", ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
 
@@ -254,6 +311,44 @@ func _run() -> void:
 	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
 	var peak := animation.position_track_interpolate(heli_track, 1.0).y
 	check("Alt+S smooths the selected element's motion", peak < 1.9 and peak > 1.0, peak)
+
+	# Box selection in the timeline, with the mouse.
+	var timeline = EditorInterface.get_base_control().find_children("*", "MotionTimeline", true, false)[0]
+	var area: Rect2 = timeline.get_global_rect()
+	var corner := area.end - Vector2(40, 40)
+	await mouse(corner, true)
+	await mouse(corner, false)
+	check("a click on empty timeline space selects no keys", timeline.get_selected_key_count() == 0, timeline.get_selected_key_count())
+	await mouse(corner, true)
+	await drag_to(Vector2(area.position.x + 2, area.position.y + 2))
+	await mouse(Vector2(area.position.x + 2, area.position.y + 2), false)
+	var boxed: int = timeline.get_selected_key_count()
+	check("a box dragged over the keys selects them", boxed > 0, boxed)
+	await mouse(corner, true)
+	await mouse(corner, false)
+	check("a click on empty space deselects them again", timeline.get_selected_key_count() == 0, timeline.get_selected_key_count())
+	timeline.select_keys_in_box(Rect2(Vector2(-100000, -100000), Vector2(200000, 200000)), false)
+	check("select_keys_in_box selects the same keys", timeline.get_selected_key_count() == boxed, [timeline.get_selected_key_count(), boxed])
+	timeline.select_keys_in_box(Rect2(), false)
+
+	# Going to another element clears the time selection; adding one keeps it.
+	await at(1.0)
+	await press(KEY_BRACKETLEFT)
+	selection.clear()
+	selection.add_node(skeleton)
+	await frames(2)
+	check("selecting another element clears the time selection", ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
+	await press(KEY_BRACKETLEFT)
+	selection.add_node(heli)
+	await frames(2)
+	check("adding an element to the selection keeps it", not ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
+	selection.clear()
+	await frames(2)
+	check("clicking off keeps it", not ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
+	selection.add_node(skeleton)
+	await frames(2)
+	check("coming back to the same element keeps it", not ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
+	ws.clear_time_selection()
 
 	EditorInterface.set_main_screen_editor("3D")
 	await frames(3)
