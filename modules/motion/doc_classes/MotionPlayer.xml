@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MotionPlayer" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Plays a [MotionAnimation] ([code].maa[/code] cutscene) in a level, and gives everything back when it ends.
+	</brief_description>
+	<description>
+		Plays a cutscene in the level it's in. It finds the cutscene's elements from its [member context] (or is given them with [method bind]), makes what the cutscene owns (cameras, points, instances of scenes) in a stage under the context, and plays the animation, the shots, the sounds, the subtitles and the on/off switches. When the cutscene ends, is skipped or is stopped, it puts back what it changed (positions, bone poses, properties, what it hid or stopped, the element's own animations it paused), frees what it made, and gives the screen back to the camera that had it, so the game carries on where it was.
+		In one line, from a level's script:
+		[codeblock]
+		await MotionPlayer.play_file("res://cutscenes/outro.maa", self).finished
+		[/codeblock]
+		Or as a node in the scene, with [member motion] set and [member autoplay] on, or [method play] called from code. Connect [signal finished] to carry on after it; its [code]skipped[/code] argument says whether the player skipped it.
+		The cutscene's camera shots look through cameras the cutscene owns or finds; before its first shot and after its end the game's camera stays on screen. Its tracks are played by an internal [AnimationPlayer] ([method get_animation_player]) in the manual process mode, so method keys are called and Transmit keys transmitted as the cutscene passes them, in order with its other lanes.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="bind">
+			<return type="void" />
+			<param index="0" name="element" type="StringName" />
+			<param index="1" name="node" type="Node" />
+			<description>
+				Gives the element named [param element] this [param node] instead of finding it, such as the player's character. Takes effect the next time the cutscene starts. [code]null[/code] removes the binding.
+			</description>
+		</method>
+		<method name="clear_bindings">
+			<return type="void" />
+			<description>
+				Removes every binding made with [method bind].
+			</description>
+		</method>
+		<method name="get_animation_player" qualifiers="const">
+			<return type="AnimationPlayer" />
+			<description>
+				Returns the internal [AnimationPlayer] that plays the cutscene's tracks.
+			</description>
+		</method>
+		<method name="get_bindings" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the bindings made with [method bind]: element name to node.
+			</description>
+		</method>
+		<method name="get_current_shot" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the index of the shot on screen, or [code]-1[/code].
+			</description>
+		</method>
+		<method name="get_element_node" qualifiers="const">
+			<return type="Node" />
+			<param index="0" name="element" type="StringName" />
+			<description>
+				Returns the node playing the element named [param element] while the cutscene plays, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_length" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the cutscene's length in seconds.
+			</description>
+		</method>
+		<method name="get_missing_elements" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the elements that weren't found when the cutscene started. Their tracks and clips are left out.
+			</description>
+		</method>
+		<method name="get_shot_camera" qualifiers="const">
+			<return type="Camera3D" />
+			<description>
+				Returns the camera of the shot on screen, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_state" qualifiers="const">
+			<return type="int" enum="MotionPlayer.State" />
+			<description>
+				Returns what the player is doing.
+			</description>
+		</method>
+		<method name="get_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns where the cutscene is, in seconds.
+			</description>
+		</method>
+		<method name="is_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] from when the cutscene starts until it has given everything back.
+			</description>
+		</method>
+		<method name="is_playing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the cutscene plays or its camera glides back, and not while it's paused.
+			</description>
+		</method>
+		<method name="pause">
+			<return type="void" />
+			<description>
+				Pauses the cutscene where it is, sounds included. [method play] goes on from there.
+			</description>
+		</method>
+		<method name="play">
+			<return type="void" />
+			<param index="0" name="from" type="float" default="-1.0" />
+			<description>
+				Starts the cutscene, from [param from] seconds if it's given. While it's paused, [method play] without [param from] goes on. While it plays, [param from] seeks.
+			</description>
+		</method>
+		<method name="play_file" qualifiers="static">
+			<return type="MotionPlayer" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="context" type="Node" />
+			<param index="2" name="bindings" type="Dictionary" default="{}" />
+			<description>
+				Loads the cutscene at [param path] and plays it in [param context] (usually the level), in one line. Returns the new player, which frees itself when it ends; [code]await MotionPlayer.play_file(path, self).finished[/code] waits for it. [param bindings] gives elements their nodes, as [method bind] does: [code]{"Player": $Player}[/code]. The player is added at the end of the frame, so it may be called from a signal such as a trigger's.
+			</description>
+		</method>
+		<method name="play_motion" qualifiers="static">
+			<return type="MotionPlayer" />
+			<param index="0" name="motion" type="MotionAnimation" />
+			<param index="1" name="context" type="Node" />
+			<param index="2" name="bindings" type="Dictionary" default="{}" />
+			<description>
+				Plays [param motion] in [param context] in one line, as [method play_file] does with a cutscene already loaded.
+			</description>
+		</method>
+		<method name="seek">
+			<return type="void" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Jumps to [param time] while the cutscene plays or is paused. A seek sets values only: method keys aren't called and Transmit keys aren't transmitted.
+			</description>
+		</method>
+		<method name="skip">
+			<return type="void" />
+			<description>
+				Skips the cutscene: to its [code skip-lint]skip[/code] marker if it hasn't passed it yet (and plays on from there), otherwise to its end. Method and Transmit keys of the tracks in [member MotionAnimation.fire_on_skip] fire as the skip passes them; keys at the very end always fire when the skip lands there. Sounds and subtitles stop.
+			</description>
+		</method>
+		<method name="stop">
+			<return type="void" />
+			<description>
+				Stops the cutscene at once and puts everything back, without firing anything else. Emits [signal stopped].
+			</description>
+		</method>
+		<method name="unbind">
+			<return type="void" />
+			<param index="0" name="element" type="StringName" />
+			<description>
+				Removes the binding of [param element].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="autoplay" type="bool" setter="set_autoplay" getter="is_autoplay" default="false">
+			If [code]true[/code], the cutscene plays when the player enters the scene tree in the game (not in the editor).
+		</member>
+		<member name="camera_blend_out" type="float" setter="set_camera_blend_out" getter="get_camera_blend_out" default="0.0">
+			Seconds the view glides back to the game's camera after the cutscene ends (0 cuts back). [signal finished] is emitted when it lands.
+		</member>
+		<member name="context" type="NodePath" setter="set_context" getter="get_context" default="NodePath(&quot;..&quot;)">
+			The node the cutscene plays in, such as the level: its elements are found from it, and what the cutscene owns is made under it. By default, the player's parent.
+		</member>
+		<member name="free_when_finished" type="bool" setter="set_free_when_finished" getter="is_freeing_when_finished" default="false">
+			If [code]true[/code], the player frees itself when the cutscene ends or is stopped. [method play_file] turns it on.
+		</member>
+		<member name="motion" type="MotionAnimation" setter="set_motion" getter="get_motion">
+			The cutscene to play.
+		</member>
+		<member name="process_callback" type="int" setter="set_process_callback" getter="get_process_callback" enum="MotionPlayer.ProcessCallback" default="0">
+			Whether the cutscene advances on process frames or physics frames.
+		</member>
+		<member name="restore_camera" type="bool" setter="set_restore_camera" getter="is_restoring_camera" default="true">
+			If [code]true[/code], the camera that was on screen when the cutscene started is put back when it ends. If [code]false[/code], the last shot's camera stays (a camera the cutscene owns is freed, and the viewport takes another).
+		</member>
+		<member name="show_subtitles" type="bool" setter="set_show_subtitles" getter="is_showing_subtitles" default="true">
+			If [code]true[/code], subtitle lines are shown at the bottom of the screen. Turn it off to show them your own way from [signal subtitle_shown].
+		</member>
+		<member name="skip_action" type="StringName" setter="set_skip_action" getter="get_skip_action" default="&amp;&quot;ui_cancel&quot;">
+			The input action that skips the cutscene.
+		</member>
+		<member name="skip_hold_time" type="float" setter="set_skip_hold_time" getter="get_skip_hold_time" default="0.0">
+			Seconds [member skip_action] has to be held to skip (0 skips on a press). [signal skip_hold_changed] reports how far it's held.
+		</member>
+		<member name="skippable" type="bool" setter="set_skippable" getter="is_skippable" default="true">
+			If [code]true[/code], the player can skip the cutscene with [member skip_action].
+		</member>
+		<member name="speed_scale" type="float" setter="set_speed_scale" getter="get_speed_scale" default="1.0">
+			How fast the cutscene plays: 1 is its own speed.
+		</member>
+		<member name="subtitle_layer" type="int" setter="set_subtitle_layer" getter="get_subtitle_layer" default="100">
+			The [CanvasLayer] layer subtitles are drawn on.
+		</member>
+		<member name="subtitle_settings" type="LabelSettings" setter="set_subtitle_settings" getter="get_subtitle_settings">
+			How subtitles look: your font, size, colour and outline. Without it, a plain white line with a dark outline.
+		</member>
+	</members>
+	<signals>
+		<signal name="finished">
+			<param index="0" name="skipped" type="bool" />
+			<description>
+				Emitted when the cutscene has ended and given everything back. [param skipped] is [code]true[/code] if it was skipped.
+			</description>
+		</signal>
+		<signal name="marker_reached">
+			<param index="0" name="marker" type="StringName" />
+			<description>
+				Emitted when the cutscene passes [param marker] of its animation.
+			</description>
+		</signal>
+		<signal name="shot_changed">
+			<param index="0" name="index" type="int" />
+			<param index="1" name="camera" type="Camera3D" />
+			<description>
+				Emitted when another shot comes on screen: its [param index] and [param camera] ([code]-1[/code] and the game's camera before the first shot).
+			</description>
+		</signal>
+		<signal name="skip_hold_changed">
+			<param index="0" name="progress" type="float" />
+			<description>
+				Emitted while [member skip_action] is held with a [member skip_hold_time]: [param progress] goes from 0 to 1, and back to 0 when it's let go.
+			</description>
+		</signal>
+		<signal name="started">
+			<description>
+				Emitted when the cutscene starts.
+			</description>
+		</signal>
+		<signal name="stopped">
+			<description>
+				Emitted when [method stop] stopped the cutscene.
+			</description>
+		</signal>
+		<signal name="subtitle_hidden">
+			<description>
+				Emitted when the subtitle line shown ends.
+			</description>
+		</signal>
+		<signal name="subtitle_shown">
+			<param index="0" name="text" type="String" />
+			<param index="1" name="speaker" type="String" />
+			<param index="2" name="duration" type="float" />
+			<description>
+				Emitted when a subtitle line starts: its [param text], its [param speaker] and how many seconds it stays ([param duration]).
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="PROCESS_IDLE" value="0" enum="ProcessCallback">
+			The cutscene advances on process frames.
+		</constant>
+		<constant name="PROCESS_PHYSICS" value="1" enum="ProcessCallback">
+			The cutscene advances on physics frames.
+		</constant>
+		<constant name="STATE_STOPPED" value="0" enum="State">
+			Not playing.
+		</constant>
+		<constant name="STATE_PLAYING" value="1" enum="State">
+			Playing.
+		</constant>
+		<constant name="STATE_PAUSED" value="2" enum="State">
+			Paused by [method pause].
+		</constant>
+		<constant name="STATE_BLENDING_OUT" value="3" enum="State">
+			Ended, with the view gliding back to the game's camera ([member camera_blend_out]).
+		</constant>
+	</constants>
+</class>

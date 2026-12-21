@@ -148,8 +148,20 @@ public:
 class ResourceFormatLoaderText : public ResourceFormatLoader {
 	GDSOFTCLASS(ResourceFormatLoaderText, ResourceFormatLoader);
 
+	// Asosdot: extensions other than .tres that are text resources of one type, such as .maa
+	// for MotionAnimation. Extension (lower case) -> the type they hold.
+	static HashMap<String, StringName> custom_extensions;
+
 public:
 	static ResourceFormatLoaderText *singleton;
+
+	// Asosdot: a file type of its own (an extension) that is saved and loaded as a text
+	// resource, with uids and dependencies, for resources of p_type and its subclasses.
+	static void add_custom_extension(const String &p_extension, const StringName &p_type);
+	static void remove_custom_extension(const String &p_extension);
+	static bool is_custom_extension(const String &p_extension);
+	static void get_custom_extensions_for(const Ref<Resource> &p_resource, List<String> *p_extensions);
+
 	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override;
 	virtual void get_recognized_extensions_for_type(const String &p_type, List<String> *p_extensions) const override;
 	virtual void get_recognized_extensions(List<String> *p_extensions) const override;

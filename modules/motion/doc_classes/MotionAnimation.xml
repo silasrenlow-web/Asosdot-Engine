@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MotionAnimation" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A cutscene, saved as a [code].maa[/code] file, that a [MotionPlayer] plays in a level.
+	</brief_description>
+	<description>
+		A cutscene ("Motion Animated Animation"): the things it moves (its [i]elements[/i]), an [Animation] whose track paths start with an element's name, and the lanes an [Animation] has no track for: camera shots, sound clips, subtitles and on/off switches. Save it with the [code].maa[/code] extension; it is written as a text resource, so it diffs well and keeps its uid and dependencies like a [code].tres[/code] file.
+		Elements are found in the level when the cutscene plays, by [code]path[/code] from the [MotionPlayer]'s context, a [code]%UniqueName[/code] in that path, or a [code]group[/code], or are given from code with [method MotionPlayer.bind]. An element can also belong to the cutscene (its [code]source[/code] is [constant SOURCE_OWNED]): a camera, a point, or an instance of the element's [code]scene[/code], made when the cutscene plays and freed when it ends. So one [code].maa[/code] plays in any level that has the things it names.
+		A track's path starts with an element's name, then goes on inside it as any track path does: [code]Grandma/Skeleton3D:HandIK.L[/code] is the bone [code]HandIK.L[/code] of the [Skeleton3D] inside the element [code]Grandma[/code]. A path that doesn't start with an element's name is a path from the context.
+		The lists ([constant LIST_ELEMENTS], [constant LIST_SHOTS], [constant LIST_SOUNDS], [constant LIST_SUBTITLES] and [constant LIST_SWITCHES]) are kept as [Animation] keeps its tracks, as properties such as [code]sounds/2/volume_db[/code]. Only a field that differs from its default is saved. Their fields:
+		[b]Elements:[/b] [code]name[/code] (what track paths start with), [code]kind[/code] ([enum ElementKind]), [code]source[/code] ([enum ElementSource]), [code]path[/code] and [code]group[/code] (how a found element is found), [code]scene[/code] (what an owned element is an instance of), [code]parent[/code] (the element an owned element is made under; empty for the cutscene's stage), [code]transform[/code] (where an owned element starts), [code]restore[/code] (put back what the cutscene changed on it, default [code]true[/code]), [code]take_over[/code] (pause its own [AnimationPlayer]s and [AnimationTree]s while the cutscene plays, default [code]true[/code]), [code]hide[/code] (hidden while the cutscene plays, such as the player) and [code]stop_processing[/code] (not processed while the cutscene plays).
+		[b]Shots:[/b] [code]start[/code], [code]camera[/code] (a camera element), [code]blend[/code] (seconds to glide from the shot before; 0 cuts), [code]blend_curve[/code] (an easing curve as in [method @GlobalScope.ease], default [code]-2.0[/code]) and [code]name[/code]. A shot lasts until the next one starts.
+		[b]Sounds:[/b] [code]start[/code], [code]stream[/code] (an [AudioStream]), [code]clip_in[/code] (where in the stream it starts), [code]duration[/code] (0 for the rest of the stream), [code]attach[/code] (the element a 3D sound rides on; empty for a point in the cutscene's stage), [code]positional[/code] (3D, default [code]true[/code]), [code]offset[/code], [code]volume_db[/code], [code]pitch_scale[/code], [code]unit_size[/code], [code]max_distance[/code], [code]bus[/code], [code]fade_in[/code], [code]fade_out[/code] and [code]name[/code].
+		[b]Subtitles:[/b] [code]start[/code], [code]duration[/code], [code]text[/code] and [code]speaker[/code].
+		[b]Switches:[/b] [code]element[/code], [code]mode[/code] ([enum SwitchMode]), [code]times[/code] and [code]states[/code] (keys: from each time on, the element is on (1) or off (0)).
+		[codeblock]
+		var cutscene := MotionAnimation.new()
+		cutscene.length = 6.0
+		cutscene.add_element(&amp;"Grandma", MotionAnimation.KIND_ACTOR, ^"%Grandma")
+		var cam := cutscene.add_element(&amp;"CloseUp", MotionAnimation.KIND_CAMERA)
+		cutscene.set_item_field(MotionAnimation.LIST_ELEMENTS, cam, &amp;"source", MotionAnimation.SOURCE_OWNED)
+		cutscene.add_shot(0.0, &amp;"CloseUp")
+		cutscene.add_sound(1.0, preload("res://sounds/scream.ogg"), &amp;"Grandma")
+		cutscene.add_subtitle(1.5, 2.0, "Who's there?", "Grandma")
+		cutscene.set_switch_key(&amp;"Grandma", 5.0, false)
+		ResourceSaver.save(cutscene, "res://cutscenes/scare.maa")
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_element">
+			<return type="int" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="kind" type="int" enum="MotionAnimation.ElementKind" default="0" />
+			<param index="2" name="path" type="NodePath" default="NodePath(&quot;&quot;)" />
+			<description>
+				Adds an element found by [param path] from the [MotionPlayer]'s context, and returns its index, or [code]-1[/code] if [param name] is taken or can't start a track path (it may not hold [code]. : @ / " %[/code]).
+			</description>
+		</method>
+		<method name="add_item">
+			<return type="int" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<param index="1" name="fields" type="Dictionary" default="{}" />
+			<description>
+				Adds an item to [param list] with its fields at their defaults, then sets the [param fields] given (field name to value), and returns its index. Shots and subtitles are kept in time order, so the index is where it landed.
+			</description>
+		</method>
+		<method name="add_shot">
+			<return type="int" />
+			<param index="0" name="start" type="float" />
+			<param index="1" name="camera" type="StringName" />
+			<param index="2" name="blend" type="float" default="0.0" />
+			<description>
+				Adds a shot that looks through the camera element [param camera] from [param start] until the next shot starts, gliding in from the shot before over [param blend] seconds (0 cuts). Returns its index.
+			</description>
+		</method>
+		<method name="add_sound">
+			<return type="int" />
+			<param index="0" name="start" type="float" />
+			<param index="1" name="stream" type="Resource" />
+			<param index="2" name="attach" type="StringName" default="&amp;&quot;&quot;" />
+			<description>
+				Adds a sound clip of [param stream] at [param start] and returns its index. With [param attach], the sound rides on that element (3D by default); without it, it plays at its [code]offset[/code] in the cutscene's stage.
+			</description>
+		</method>
+		<method name="add_subtitle">
+			<return type="int" />
+			<param index="0" name="start" type="float" />
+			<param index="1" name="duration" type="float" />
+			<param index="2" name="text" type="String" />
+			<param index="3" name="speaker" type="String" default="&quot;&quot;" />
+			<description>
+				Adds a subtitle line said by [param speaker] (may be empty), shown from [param start] for [param duration] seconds. Returns its index.
+			</description>
+		</method>
+		<method name="clear_items">
+			<return type="void" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<description>
+				Removes every item of [param list].
+			</description>
+		</method>
+		<method name="find_element" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Returns the index of the element named [param name], or [code]-1[/code].
+			</description>
+		</method>
+		<method name="find_switch" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="element" type="StringName" />
+			<description>
+				Returns the index of [param element]'s on/off lane, or [code]-1[/code].
+			</description>
+		</method>
+		<method name="get_element_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the elements, in order.
+			</description>
+		</method>
+		<method name="get_field_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<description>
+				Returns the names of the fields the items of [param list] have.
+			</description>
+		</method>
+		<method name="get_format_version" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the [code].maa[/code] version this engine writes, [constant CURRENT_VERSION].
+			</description>
+		</method>
+		<method name="get_item" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<param index="1" name="index" type="int" />
+			<description>
+				Returns a copy of an item's fields, by name.
+			</description>
+		</method>
+		<method name="get_item_count" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<description>
+				Returns how many items [param list] has.
+			</description>
+		</method>
+		<method name="get_item_field" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<param index="1" name="index" type="int" />
+			<param index="2" name="field" type="StringName" />
+			<description>
+				Returns the [param field] of the item at [param index] of [param list].
+			</description>
+		</method>
+		<method name="get_shot_at" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Returns the index of the shot that is on at [param time], or [code]-1[/code] before the first shot.
+			</description>
+		</method>
+		<method name="get_shot_end" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns when the shot at [param index] ends: when the next shot starts, or at the end of the cutscene.
+			</description>
+		</method>
+		<method name="get_sound_end" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns when the sound clip at [param index] ends: its start plus its duration (or the rest of its stream), at its pitch.
+			</description>
+		</method>
+		<method name="get_subtitle_at" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Returns the index of the subtitle line shown at [param time], or [code]-1[/code]. When lines overlap, the one that started last is shown.
+			</description>
+		</method>
+		<method name="get_switch_state" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="time" type="float" />
+			<description>
+				Returns whether the on/off lane at [param index] is on ([code]1[/code]) or off ([code]0[/code]) at [param time], or [code]-1[/code] before its first key (the element is as the level had it).
+			</description>
+		</method>
+		<method name="get_track_element" qualifiers="const">
+			<return type="StringName" />
+			<param index="0" name="track" type="int" />
+			<description>
+				Returns the element the track [param track] of [member animation] belongs to (the name its path starts with), or an empty [StringName] for a path from the context.
+			</description>
+		</method>
+		<method name="import_animation">
+			<return type="int" enum="Error" />
+			<param index="0" name="animation" type="Animation" />
+			<param index="1" name="animation_root" type="Node" />
+			<param index="2" name="context" type="Node" />
+			<description>
+				Turns [param animation], of an [AnimationPlayer] whose root node is [param animation_root], into this cutscene, replacing what it held. Each thing it animates becomes an element found by its path from [param context] (the node the cutscene will play in, such as the level): the nearest instanced scene around it, such as a character, or the node itself. Keys of a [Camera3D]'s [code]current[/code] become shots; audio tracks become sound clips with their player's volume, bus, unit size and distance; method, Transmit and other tracks keep their keys under their element's name; markers are kept.
+			</description>
+		</method>
+		<method name="remove_item">
+			<return type="void" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<param index="1" name="index" type="int" />
+			<description>
+				Removes the item at [param index] of [param list].
+			</description>
+		</method>
+		<method name="remove_switch_key">
+			<return type="bool" />
+			<param index="0" name="element" type="StringName" />
+			<param index="1" name="time" type="float" />
+			<description>
+				Removes [param element]'s on/off key at [param time]. Returns [code]false[/code] if there was none.
+			</description>
+		</method>
+		<method name="rename_element">
+			<return type="int" enum="Error" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="name" type="StringName" />
+			<description>
+				Renames the element at [param index], and everything that names it: track paths, shots, sound clips, switches, other elements' parents and [member fire_on_skip].
+			</description>
+		</method>
+		<method name="set_item_field">
+			<return type="void" />
+			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
+			<param index="1" name="index" type="int" />
+			<param index="2" name="field" type="StringName" />
+			<param index="3" name="value" type="Variant" />
+			<description>
+				Sets the [param field] of the item at [param index] of [param list], converted to the field's type. Setting a shot's or subtitle's [code]start[/code] keeps the list in time order.
+			</description>
+		</method>
+		<method name="set_switch_key">
+			<return type="int" />
+			<param index="0" name="element" type="StringName" />
+			<param index="1" name="time" type="float" />
+			<param index="2" name="on" type="bool" />
+			<param index="3" name="mode" type="int" enum="MotionAnimation.SwitchMode" default="2" />
+			<description>
+				Keys [param element] on or off from [param time] on, and returns the index of its lane, which is made with [param mode] if it has none.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="animation" type="Animation" setter="set_animation" getter="get_animation">
+			The cutscene's tracks. Their paths start with an element's name: [code]Grandma/Skeleton3D:HandIK.L[/code]. Method tracks call, Transmit tracks transmit, and markers are reached as in an [AnimationPlayer]; a marker named [code]skip[/code] is where [method MotionPlayer.skip] lands.
+		</member>
+		<member name="fire_on_skip" type="PackedStringArray" setter="set_fire_on_skip" getter="get_fire_on_skip" default="PackedStringArray()">
+			Paths of method and Transmit tracks (as in [member animation]) whose keys still fire when the cutscene is skipped past them, such as a key that opens a door the game needs open.
+		</member>
+		<member name="fps" type="float" setter="set_fps" getter="get_fps" default="30.0">
+			Frames per second: the step keys snap to when the cutscene is edited.
+		</member>
+		<member name="length" type="float" setter="set_length" getter="get_length" default="10.0">
+			How long the cutscene lasts, in seconds.
+		</member>
+		<member name="stage_scene" type="String" setter="set_stage_scene" getter="get_stage_scene" default="&quot;&quot;">
+			The scene the cutscene was made in, for the editor to offer to open. It doesn't limit where it plays.
+		</member>
+	</members>
+	<constants>
+		<constant name="LIST_ELEMENTS" value="0" enum="ListType">
+			The elements: what the cutscene moves or uses.
+		</constant>
+		<constant name="LIST_SHOTS" value="1" enum="ListType">
+			The shots: which camera is on screen, from when.
+		</constant>
+		<constant name="LIST_SOUNDS" value="2" enum="ListType">
+			The sound clips.
+		</constant>
+		<constant name="LIST_SUBTITLES" value="3" enum="ListType">
+			The subtitle lines.
+		</constant>
+		<constant name="LIST_SWITCHES" value="4" enum="ListType">
+			The on/off lanes, one per element.
+		</constant>
+		<constant name="LIST_MAX" value="5" enum="ListType">
+			The number of lists.
+		</constant>
+		<constant name="KIND_NODE" value="0" enum="ElementKind">
+			Any node: a prop, a light, a door.
+		</constant>
+		<constant name="KIND_ACTOR" value="1" enum="ElementKind">
+			A character with a skeleton.
+		</constant>
+		<constant name="KIND_CAMERA" value="2" enum="ElementKind">
+			A [Camera3D] shots can look through.
+		</constant>
+		<constant name="KIND_POINT" value="3" enum="ElementKind">
+			A point in space, for a sound or for something to look at.
+		</constant>
+		<constant name="SOURCE_FIND" value="0" enum="ElementSource">
+			The element is in the level, and is found when the cutscene plays.
+		</constant>
+		<constant name="SOURCE_OWNED" value="1" enum="ElementSource">
+			The element belongs to the cutscene: made when it plays, freed when it ends.
+		</constant>
+		<constant name="SWITCH_VISIBLE" value="0" enum="SwitchMode">
+			The switch shows and hides the element.
+		</constant>
+		<constant name="SWITCH_PROCESS" value="1" enum="SwitchMode">
+			The switch lets the element process or stops it ([constant Node.PROCESS_MODE_DISABLED]).
+		</constant>
+		<constant name="SWITCH_BOTH" value="2" enum="SwitchMode">
+			The switch does both: off is hidden and stopped.
+		</constant>
+		<constant name="CURRENT_VERSION" value="1">
+			The [code].maa[/code] version this engine writes. A file says which version wrote it; an older one is read and brought up to date, a newer one is read as far as this version knows it.
+		</constant>
+	</constants>
+</class>

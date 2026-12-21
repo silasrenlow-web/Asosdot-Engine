@@ -1489,11 +1489,45 @@ void ResourceFormatLoaderText::get_recognized_extensions_for_type(const String &
 	if (p_type != "PackedScene" && p_type != "GDExtension") {
 		p_extensions->push_back("tres");
 	}
+
+	for (const KeyValue<String, StringName> &E : custom_extensions) {
+		if (ClassDB::is_parent_class(E.value, p_type)) {
+			p_extensions->push_back(E.key);
+		}
+	}
 }
 
 void ResourceFormatLoaderText::get_recognized_extensions(List<String> *p_extensions) const {
 	p_extensions->push_back("tscn");
 	p_extensions->push_back("tres");
+	for (const KeyValue<String, StringName> &E : custom_extensions) {
+		p_extensions->push_back(E.key);
+	}
+}
+
+HashMap<String, StringName> ResourceFormatLoaderText::custom_extensions;
+
+void ResourceFormatLoaderText::add_custom_extension(const String &p_extension, const StringName &p_type) {
+	custom_extensions[p_extension.to_lower()] = p_type;
+}
+
+void ResourceFormatLoaderText::remove_custom_extension(const String &p_extension) {
+	custom_extensions.erase(p_extension.to_lower());
+}
+
+bool ResourceFormatLoaderText::is_custom_extension(const String &p_extension) {
+	return custom_extensions.has(p_extension.to_lower());
+}
+
+void ResourceFormatLoaderText::get_custom_extensions_for(const Ref<Resource> &p_resource, List<String> *p_extensions) {
+	if (p_resource.is_null()) {
+		return;
+	}
+	for (const KeyValue<String, StringName> &E : custom_extensions) {
+		if (p_resource->is_class(E.value)) {
+			p_extensions->push_back(E.key);
+		}
+	}
 }
 
 bool ResourceFormatLoaderText::handles_type(const String &p_type) const {
@@ -1524,7 +1558,7 @@ String ResourceFormatLoaderText::get_resource_type(const String &p_path) const {
 	const String ext = p_path.get_extension().to_lower();
 	if (ext == "tscn") {
 		return "PackedScene";
-	} else if (ext != "tres") {
+	} else if (ext != "tres" && !is_custom_extension(ext)) {
 		return String();
 	}
 
@@ -1543,7 +1577,7 @@ String ResourceFormatLoaderText::get_resource_type(const String &p_path) const {
 }
 
 String ResourceFormatLoaderText::get_resource_script_class(const String &p_path) const {
-	if (!p_path.has_extension("tres")) {
+	if (!p_path.has_extension("tres") && !is_custom_extension(p_path.get_extension())) {
 		return String();
 	}
 
@@ -1562,7 +1596,7 @@ String ResourceFormatLoaderText::get_resource_script_class(const String &p_path)
 
 ResourceUID::ID ResourceFormatLoaderText::get_resource_uid(const String &p_path) const {
 	const String ext = p_path.get_extension().to_lower();
-	if (ext != "tscn" && ext != "tres") {
+	if (ext != "tscn" && ext != "tres" && !is_custom_extension(ext)) {
 		return ResourceUID::INVALID_ID;
 	}
 
@@ -2203,7 +2237,7 @@ Error ResourceFormatSaverText::save(const Ref<Resource> &p_resource, const Strin
 
 Error ResourceFormatSaverText::set_uid(const String &p_path, ResourceUID::ID p_uid) {
 	String lc = p_path.to_lower();
-	if (!lc.ends_with(".tscn") && !lc.ends_with(".tres")) {
+	if (!lc.ends_with(".tscn") && !lc.ends_with(".tres") && !ResourceFormatLoaderText::is_custom_extension(lc.get_extension())) {
 		return ERR_FILE_UNRECOGNIZED;
 	}
 
@@ -2239,6 +2273,7 @@ void ResourceFormatSaverText::get_recognized_extensions(const Ref<Resource> &p_r
 		p_extensions->push_back("tscn"); // Text scene.
 	} else {
 		p_extensions->push_back("tres"); // Text resource.
+		ResourceFormatLoaderText::get_custom_extensions_for(p_resource, p_extensions);
 	}
 }
 
