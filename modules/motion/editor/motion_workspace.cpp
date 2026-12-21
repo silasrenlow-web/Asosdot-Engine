@@ -233,6 +233,7 @@ void MotionWorkspace::_set_motion(const Ref<MotionAnimation> &p_motion) {
 	}
 	motion = p_motion;
 	change_count++;
+	time_selection.active = false;
 	controls->set_actor(StringName());
 	version = 0;
 	saved_version = 0;
@@ -945,8 +946,19 @@ int MotionWorkspace::_ensure_track(const NodePath &p_path, Animation::TrackType 
 
 void MotionWorkspace::_insert_key(const NodePath &p_path, Animation::TrackType p_type, const Variant &p_value) {
 	Ref<Animation> animation = motion->get_animation();
-	const int track = _ensure_track(p_path, p_type, p_value);
 	const double time = snap_time(playhead);
+	if (time_selection.contains(time)) {
+		// A motion edit: the change made at the playhead spreads over the selection.
+		const int found = animation->find_track(p_path, p_type);
+		const Variant from = found >= 0 && animation->track_get_key_count(found) > 0 ? MotionFalloff::track_value(animation, found, time) : _track_original(p_path, p_type);
+		if (from.get_type() != Variant::NIL) {
+			const int track = _ensure_track(p_path, p_type, p_value);
+			MotionFalloff::apply_change(animation, track, time_selection, time, 1.0 / MAX(1.0, motion->get_fps()), from, p_value);
+			return;
+		}
+		// What it was before is unknown: a plain key.
+	}
+	const int track = _ensure_track(p_path, p_type, p_value);
 	const int existing = animation->track_find_key(track, time, Animation::FIND_MODE_APPROX);
 	if (existing >= 0) {
 		animation->track_set_key_value(track, existing, p_value);
@@ -1292,6 +1304,218 @@ void MotionWorkspace::popup_event_menu(const Point2 &p_screen_position) {
 	popup->popup();
 }
 
+// The time selection.
+
+Node *MotionWorkspace::_track_node(const NodePath &p_path) const {
+	if (p_path.get_name_count() == 0) {
+		return nullptr;
+	}
+	Node *node = get_element_node(p_path.get_name(0));
+	for (int i = 1; node && i < p_path.get_name_count(); i++) {
+		node = node->get_node_or_null(NodePath(String(p_path.get_name(i))));
+	}
+	return node;
+}
+
+static StringName transform_part(Animation::TrackType p_type) {
+	switch (p_type) {
+		case Animation::TYPE_POSITION_3D:
+			return SNAME("position");
+		case Animation::TYPE_ROTATION_3D:
+			return SNAME("rotation");
+		default:
+			return SNAME("scale");
+	}
+}
+
+Variant MotionWorkspace::_track_original(const NodePath &p_path, Animation::TrackType p_type) const {
+	MotionPlayer *preview = _get_preview();
+	Node *node = _track_node(p_path);
+	if (!preview || !node) {
+		return Variant();
+	}
+	switch (p_type) {
+		case Animation::TYPE_POSITION_3D:
+		case Animation::TYPE_ROTATION_3D:
+		case Animation::TYPE_SCALE_3D: {
+			Vector<StringName> part;
+			part.push_back(transform_part(p_type));
+			Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(node);
+			if (skeleton && p_path.get_subname_count() == 1) {
+				const int bone = skeleton->find_bone(p_path.get_subname(0));
+				Variant value = bone >= 0 ? preview->preview_get_original(skeleton, part, bone) : Variant();
+				if (p_type == Animation::TYPE_POSITION_3D && value.get_type() == Variant::VECTOR3) {
+					value = Vector3(value) / skeleton->get_motion_scale();
+				}
+				return value;
+			}
+			return preview->preview_get_original(node, part);
+		}
+		case Animation::TYPE_BLEND_SHAPE: {
+			MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(node);
+			if (!mesh || p_path.get_subname_count() != 1) {
+				return Variant();
+			}
+			Vector<StringName> part;
+			part.push_back(SNAME("blend_shape"));
+			const Variant value = preview->preview_get_original(mesh, part, mesh->find_blend_shape_by_name(p_path.get_subname(0)));
+			return value.get_type() == Variant::NIL ? Variant(0.0f) : value;
+		}
+		case Animation::TYPE_VALUE: {
+			Vector<StringName> property;
+			for (int i = 0; i < p_path.get_subname_count(); i++) {
+				property.push_back(p_path.get_subname(i));
+			}
+			return preview->preview_get_original(node, property);
+		}
+		default:
+			return Variant();
+	}
+}
+
+Variant MotionWorkspace::_track_rest(const NodePath &p_path, Animation::TrackType p_type) const {
+	Node *node = _track_node(p_path);
+	Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(node);
+	if (skeleton && p_path.get_subname_count() == 1 && (p_type == Animation::TYPE_POSITION_3D || p_type == Animation::TYPE_ROTATION_3D || p_type == Animation::TYPE_SCALE_3D)) {
+		const int bone = skeleton->find_bone(p_path.get_subname(0));
+		if (bone < 0) {
+			return Variant();
+		}
+		const Transform3D rest = skeleton->get_bone_rest(bone);
+		switch (p_type) {
+			case Animation::TYPE_POSITION_3D:
+				return rest.origin / skeleton->get_motion_scale();
+			case Animation::TYPE_ROTATION_3D:
+				return rest.basis.get_rotation_quaternion();
+			default:
+				return rest.basis.get_scale();
+		}
+	}
+	if (p_type == Animation::TYPE_BLEND_SHAPE) {
+		return 0.0f;
+	}
+	// A node's rest is where the level has it.
+	return _track_original(p_path, p_type);
+}
+
+LocalVector<int> MotionWorkspace::_operation_tracks() const {
+	LocalVector<int> tracks;
+	Ref<Animation> animation = motion.is_valid() ? motion->get_animation() : Ref<Animation>();
+	if (animation.is_null()) {
+		return tracks;
+	}
+	const bool all = timeline->is_showing_all();
+	for (int track = 0; track < animation->get_track_count(); track++) {
+		const Animation::TrackType type = animation->track_get_type(track);
+		if (type != Animation::TYPE_POSITION_3D && type != Animation::TYPE_ROTATION_3D && type != Animation::TYPE_SCALE_3D && type != Animation::TYPE_BLEND_SHAPE && type != Animation::TYPE_VALUE) {
+			continue;
+		}
+		const StringName element = motion->get_track_element(track);
+		if (String(element).is_empty() || (!all && (!is_element_shown(element) || !is_track_shown(track)))) {
+			continue;
+		}
+		tracks.push_back(track);
+	}
+	return tracks;
+}
+
+void MotionWorkspace::set_time_selection_value(const MotionTimeSelection &p_selection) {
+	time_selection = p_selection;
+	_update_time_menu();
+	timeline->queue_redraw();
+}
+
+void MotionWorkspace::set_time_selection(double p_ramp_in, double p_hold_in, double p_hold_out, double p_ramp_out) {
+	MotionTimeSelection selection = time_selection;
+	selection.set(p_ramp_in, p_hold_in, p_hold_out, p_ramp_out);
+	set_time_selection_value(selection);
+}
+
+void MotionWorkspace::clear_time_selection() {
+	MotionTimeSelection selection = time_selection;
+	selection.active = false;
+	set_time_selection_value(selection);
+}
+
+PackedFloat64Array MotionWorkspace::get_time_selection_times() const {
+	PackedFloat64Array times;
+	if (time_selection.active) {
+		for (int i = 0; i < 4; i++) {
+			times.push_back(time_selection.times[i]);
+		}
+	}
+	return times;
+}
+
+void MotionWorkspace::set_time_selection_shape(int p_shape) {
+	ERR_FAIL_INDEX(p_shape, MotionTimeSelection::SHAPE_MAX);
+	MotionTimeSelection selection = time_selection;
+	selection.shape = MotionTimeSelection::Shape(p_shape);
+	set_time_selection_value(selection);
+}
+
+void MotionWorkspace::time_selection_operation(int p_operation) {
+	if (motion.is_null()) {
+		return;
+	}
+	const LocalVector<int> tracks = _operation_tracks();
+	if (tracks.is_empty()) {
+		show_message(TTR("Select the controls or elements to work on: the timeline shows their tracks."));
+		return;
+	}
+	const bool own = begin_edit();
+	Ref<Animation> animation = motion->get_animation();
+	const double frame = 1.0 / MAX(1.0, motion->get_fps());
+	const double time = snap_time(playhead);
+	int thinned = 0;
+	for (int track : tracks) {
+		switch (p_operation) {
+			case TIME_HOLD:
+				MotionFalloff::blend_to(animation, track, time_selection, frame, MotionFalloff::track_value(animation, track, time));
+				break;
+			case TIME_REST:
+				MotionFalloff::blend_to(animation, track, time_selection, frame, _track_rest(animation->track_get_path(track), animation->track_get_type(track)));
+				break;
+			case TIME_SMOOTH:
+				MotionFalloff::smooth(animation, track, time_selection);
+				break;
+			case TIME_THIN:
+				thinned += MotionFalloff::thin(animation, track, time_selection);
+				break;
+		}
+	}
+	if (own) {
+		static const char *names[] = { TTRC("Hold the Pose"), TTRC("Blend to Rest"), TTRC("Smooth Keys"), TTRC("Thin Keys") };
+		commit_edit(TTRGET(names[CLAMP(p_operation, 0, 3)]));
+	}
+	if (p_operation == TIME_THIN) {
+		show_message(vformat(TTR("%d keys thinned away."), thinned));
+	}
+}
+
+void MotionWorkspace::_time_menu_pressed(int p_id) {
+	if (p_id >= TIME_MENU_SHAPE) {
+		set_time_selection_shape(p_id - TIME_MENU_SHAPE);
+	} else if (p_id == TIME_MENU_SELECT_ALL) {
+		if (motion.is_valid()) {
+			set_time_selection(0.0, 0.0, motion->get_length(), motion->get_length());
+		}
+	} else if (p_id == TIME_MENU_CLEAR) {
+		clear_time_selection();
+	} else {
+		time_selection_operation(p_id);
+	}
+}
+
+void MotionWorkspace::_update_time_menu() {
+	PopupMenu *popup = time_menu->get_popup();
+	for (int i = 0; i < MotionTimeSelection::SHAPE_MAX; i++) {
+		popup->set_item_checked(popup->get_item_index(TIME_MENU_SHAPE + i), time_selection.shape == i);
+	}
+	popup->set_item_disabled(popup->get_item_index(TIME_MENU_CLEAR), !time_selection.active);
+	time_menu->set_text(time_selection.active ? TTR("Time Selection") + " *" : TTR("Time Selection"));
+}
+
 void MotionWorkspace::_event_menu_pressed(int p_id) {
 	if (p_id == 2) {
 		add_switch_key_at_playhead();
@@ -1579,6 +1803,12 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_controls"), &MotionWorkspace::get_controls);
 	ClassDB::bind_method(D_METHOD("key_bones", "skeleton", "bones"), &MotionWorkspace::key_bones);
 	ClassDB::bind_method(D_METHOD("is_track_shown", "track"), &MotionWorkspace::is_track_shown);
+	ClassDB::bind_method(D_METHOD("set_time_selection", "ramp_in", "hold_in", "hold_out", "ramp_out"), &MotionWorkspace::set_time_selection);
+	ClassDB::bind_method(D_METHOD("clear_time_selection"), &MotionWorkspace::clear_time_selection);
+	ClassDB::bind_method(D_METHOD("get_time_selection_times"), &MotionWorkspace::get_time_selection_times);
+	ClassDB::bind_method(D_METHOD("set_time_selection_shape", "shape"), &MotionWorkspace::set_time_selection_shape);
+	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
+	ClassDB::bind_method(D_METHOD("time_selection_operation", "operation"), &MotionWorkspace::time_selection_operation);
 }
 
 static Button *make_flat_button(const String &p_tooltip) {
@@ -1732,6 +1962,32 @@ MotionWorkspace::MotionWorkspace() {
 	event_menu->get_popup()->add_item(TTRC("On/Off Key (of the selected element)"), 2);
 	event_menu->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &MotionWorkspace::_event_menu_pressed));
 	timeline_bar->add_child(event_menu);
+	time_menu = memnew(MenuButton);
+	time_menu->set_text(TTRC("Time Selection"));
+	time_menu->set_tooltip_text(TTRC("Shift+drag on the ruler makes a time selection: a hold where a key counts fully and ramps where it fades out. Keying inside it changes the motion around the playhead, not just one frame."));
+	{
+		PopupMenu *popup = time_menu->get_popup();
+		popup->add_item(TTRC("Hold the Pose"), TIME_HOLD);
+		popup->set_item_tooltip(-1, TTRC("The pose at the playhead, held across the selection (faded through the ramps)."));
+		popup->add_item(TTRC("Blend to Rest"), TIME_REST);
+		popup->set_item_tooltip(-1, TTRC("Back toward the rest pose (bones) or where the level has it (nodes) across the selection."));
+		popup->add_item(TTRC("Smooth Keys"), TIME_SMOOTH);
+		popup->set_item_tooltip(-1, TTRC("Each key a little toward its neighbors: takes the jitter out."));
+		popup->add_item(TTRC("Thin Keys"), TIME_THIN);
+		popup->set_item_tooltip(-1, TTRC("Removes the keys the keys around them give anyway."));
+		popup->add_separator(TTRC("Falloff"));
+		popup->add_radio_check_item(TTRC("Linear"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_LINEAR);
+		popup->add_radio_check_item(TTRC("Smooth"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_SMOOTH);
+		popup->add_radio_check_item(TTRC("Ease In"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_EASE_IN);
+		popup->add_radio_check_item(TTRC("Ease Out"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_EASE_OUT);
+		popup->add_separator();
+		popup->add_item(TTRC("Select All Time"), TIME_MENU_SELECT_ALL);
+		popup->add_item(TTRC("Clear Time Selection"), TIME_MENU_CLEAR);
+		popup->connect(SceneStringName(id_pressed), callable_mp(this, &MotionWorkspace::_time_menu_pressed));
+	}
+	timeline_bar->add_child(time_menu);
+	timeline_bar->move_child(time_menu, show_all_button->get_index());
+	_update_time_menu();
 	timeline_panel->add_child(timeline_bar);
 	timeline = memnew(MotionTimeline);
 	timeline->set_workspace(this);

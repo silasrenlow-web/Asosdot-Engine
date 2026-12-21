@@ -32,6 +32,19 @@ Bind a node with a Skeleton3D in it (an actor) and select it: the **Controls** l
 
 Any SkeletonModifier3D can say what it drives: override `_get_rig_links()` in a script modifier (see the class reference). TwoBoneIK3D, ChainIK3D, the iterate IK solvers, LookAtModifier3D, the bone constraints, BlenderConstraint3D, ModifierBoneTarget3D, AnchoredPoseModifier3D and SkeletonIK3D already do. `Skeleton3D.get_modified_bone_global_poses()` gives the solved pose at once, which is what the path and the onion skin use.
 
+## Change the motion, not one frame
+
+A **time selection** makes a key change the motion around the playhead instead of one frame. Shift+drag on the ruler to make one (Shift+click clears it). It has four handles: the two filled triangles are the **hold**, where an edit counts fully, and the two hollow ones are where its **ramps** end, the edit fading to nothing between them. Dragging a hold handle takes its ramp along. The curve on the ruler shows how much an edit counts at each time. **Time Selection > Falloff** picks the ramp's shape (Linear, Smooth, Ease In, Ease Out).
+
+With a time selection around the playhead, pose a control and key it as usual. The change you made at the playhead (the new pose minus the old one) goes to every key in the hold and fades through the ramps. Positions add, rotations turn by the same turn, scales multiply. The motion before and after the selection stays as it was. Keys are put at the four handles and every frame of the ramps so the fade keeps its shape, and the ramp keys the fade doesn't need are thinned again. A first key on something not keyed yet keeps where the level has it outside the selection. One edit is one undo step. A key outside a time selection, or with none, is a plain key.
+
+The **Time Selection** menu also works on the tracks the timeline shows (the selected controls', or all with **Show All**), over the time selection or the whole cutscene without one, each one undo step:
+
+- **Hold the Pose** keeps the pose at the playhead across the hold, faded through the ramps.
+- **Blend to Rest** takes bones back to their rest pose and nodes back to where the level has them.
+- **Smooth Keys** moves each key halfway toward the middle of its neighbors (the first and the last key stay).
+- **Thin Keys** removes the keys the keys around them give anyway (within 1 mm, 0.1 degree or 0.001).
+
 ## Play one
 
 From a level's script, in one line:
@@ -108,3 +121,5 @@ A `.maa` is written in Godot's text resource syntax, with its uid in the header,
 `misc/scripts/test_motion_editor.py --engine bin/asosdot.windows.editor.x86_64.exe` drives the Motion tab in a headless editor. It checks the full-space layout, binding, an own camera with a gizmo, keys and the preview, a shot, a subtitle, a sound, an on/off key, undo, saving the .maa, the level saved unchanged, leaving the tab, and opening the .maa again. Give it the main exe: stopping the console wrapper leaves the editor running.
 
 `misc/scripts/test_motion_rig.py --engine bin/asosdot.windows.editor.x86_64.exe` makes a small rigged arm (a TwoBoneIK3D aimed at a ModifierBoneTarget3D, with a pole) and checks what the modifiers say about the rig. It checks that the solved pose is read without changing anything and that the skeleton keeps updating after. Then, in the tab, it checks the controls found, the motion path (a point each frame, from key to key, the playhead put back), the timeline showing the selected control's tracks, the onion skin's ghosts, and the switch to FK (influence and arm keyed, one undo step).
+
+`misc/scripts/test_motion_falloff.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the time selection: the four falloff shapes against fixed numbers, a raise made inside a selection (full in the hold, half mid-ramp, nothing outside, the ramp keys thinned, one undo step, undo and redo), a first key on an unkeyed node staying local, and Hold, Rest, Smooth and Thin on the values they leave.

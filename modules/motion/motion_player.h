@@ -247,6 +247,11 @@ public:
 	// (no sounds, shots, subtitles). preview_sample_done() puts the values back at the playhead.
 	void preview_sample(double p_time);
 	void preview_sample_done();
+	// The value something had before the preview changed it, or an empty Variant if the preview
+	// doesn't know it. p_property is "position", "rotation" or "scale" for a Node3D's transform
+	// or (with p_index) a bone's pose, "blend_shape" (with p_index) for a mesh's blend shape, and
+	// a property path otherwise.
+	Variant preview_get_original(Object *p_object, const Vector<StringName> &p_property, int p_index = -1) const;
 	int get_current_subtitle() const { return current_subtitle; }
 
 	static MotionPlayer *play_motion(const Ref<MotionAnimation> &p_motion, Node *p_context, const Dictionary &p_bindings = Dictionary());

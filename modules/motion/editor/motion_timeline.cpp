@@ -252,6 +252,20 @@ MotionTimeline::Pick MotionTimeline::_pick(const Point2 &p_pos) const {
 		if (p_pos.x >= name_width) {
 			pick.kind = PICK_RULER;
 			pick.time = _x_to_time(p_pos.x);
+			// The time selection's handles, at the ruler's foot; the hold's win a tie.
+			const MotionTimeSelection &selection = workspace->get_time_selection();
+			if (selection.active && p_pos.y > ruler * 0.4) {
+				float best = 6 * EDSCALE;
+				static const int order[4] = { MotionTimeSelection::HOLD_IN, MotionTimeSelection::HOLD_OUT, MotionTimeSelection::RAMP_IN, MotionTimeSelection::RAMP_OUT };
+				for (int handle : order) {
+					const float distance = Math::abs(p_pos.x - _time_to_x(selection.times[handle]));
+					if (distance < best - 0.5f) {
+						best = distance;
+						pick.kind = PICK_TIME_HANDLE;
+						pick.index = handle;
+					}
+				}
+			}
 		}
 		return pick;
 	}
@@ -613,6 +627,10 @@ void MotionTimeline::_apply_switch_drag(double p_delta) {
 void MotionTimeline::_finish_drag(bool p_commit) {
 	const DragMode was = drag;
 	drag = DRAG_NONE;
+	if (was == DRAG_TIME_NEW && !drag_moved) {
+		// Shift+click on the ruler: no time selection.
+		workspace->clear_time_selection();
+	}
 	if (was == DRAG_KEYS || was == DRAG_ITEM || was == DRAG_ITEM_END || was == DRAG_SWITCH_KEY) {
 		if (p_commit) {
 			static const char *names[] = { "", "", TTRC("Move Clip"), TTRC("Change Clip Length"), TTRC("Move Keys"), TTRC("Move On/Off Key") };
@@ -684,8 +702,17 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 			case PICK_NONE:
 				break;
 			case PICK_RULER: {
+				if (mb->is_shift_pressed()) {
+					// Shift+drag: a new time selection (a hold without ramps; drag its handles for them).
+					drag = DRAG_TIME_NEW;
+					drag_orig_a = CLAMP(workspace->snap_time(pick.time), 0.0, motion->get_length());
+					break;
+				}
 				drag = DRAG_PLAYHEAD;
 				workspace->set_playhead(workspace->snap_time(pick.time));
+			} break;
+			case PICK_TIME_HANDLE: {
+				drag = DRAG_TIME_HANDLE;
 			} break;
 			case PICK_ADD: {
 				const Row &row = rows[pick.row];
@@ -819,6 +846,21 @@ void MotionTimeline::gui_input(const Ref<InputEvent> &p_event) {
 			workspace->set_playhead(workspace->snap_time(_x_to_time(mm->get_position().x)));
 			return;
 		}
+		if (drag == DRAG_TIME_NEW || drag == DRAG_TIME_HANDLE) {
+			const double time = CLAMP(workspace->snap_time(_x_to_time(mm->get_position().x)), 0.0, motion->get_length());
+			MotionTimeSelection selection = workspace->get_time_selection();
+			if (drag == DRAG_TIME_NEW) {
+				if (!drag_moved && Math::abs(mm->get_position().x - drag_from_x) < 3 * EDSCALE) {
+					return;
+				}
+				selection.set(MIN(drag_orig_a, time), MIN(drag_orig_a, time), MAX(drag_orig_a, time), MAX(drag_orig_a, time));
+			} else {
+				selection.move_handle(press_pick.index, time);
+			}
+			drag_moved = true;
+			workspace->set_time_selection_value(selection);
+			return;
+		}
 		const double fps = MAX(1.0, motion->get_fps());
 		const double delta = Math::round((mm->get_position().x - drag_from_x) / px_per_sec * fps) / fps;
 		if (delta == drag_delta) {
@@ -866,6 +908,10 @@ String MotionTimeline::get_tooltip(const Point2 &p_pos) const {
 	}
 	const Pick pick = _pick(p_pos);
 	switch (pick.kind) {
+		case PICK_TIME_HANDLE:
+			return pick.index == MotionTimeSelection::HOLD_IN || pick.index == MotionTimeSelection::HOLD_OUT ? TTR("Where the hold starts or ends: an edit counts fully inside it. Its ramp moves along.") : TTR("Where the ramp ends: an edit fades out to nothing here.");
+		case PICK_RULER:
+			return TTR("Click or drag to move the playhead.\nShift+drag: a time selection, so a key changes the motion around it with a falloff. Shift+click clears it.");
 		case PICK_ADD: {
 			switch (rows[pick.row].kind) {
 				case ROW_SHOTS:
@@ -935,7 +981,7 @@ Control::CursorShape MotionTimeline::get_cursor_shape(const Point2 &p_pos) const
 		return CURSOR_HSIZE;
 	}
 	const Pick pick = _pick(p_pos);
-	if (pick.kind == PICK_SOUND_END || pick.kind == PICK_SUBTITLE_END) {
+	if (pick.kind == PICK_SOUND_END || pick.kind == PICK_SUBTITLE_END || pick.kind == PICK_TIME_HANDLE || drag == DRAG_TIME_HANDLE) {
 		return CURSOR_HSIZE;
 	}
 	return Control::get_cursor_shape(p_pos);
@@ -1314,6 +1360,7 @@ void MotionTimeline::_draw_timeline() {
 		}
 	}
 	draw_line(Point2(name_width, ruler), Point2(name_width, bottom), line * Color(1, 1, 1, 3));
+	_draw_time_selection_band(name_width, ruler, right, bottom);
 
 	// The ruler.
 	draw_rect(Rect2(0, 0, size.width, ruler), base);
@@ -1347,6 +1394,7 @@ void MotionTimeline::_draw_timeline() {
 			}
 		}
 	}
+	_draw_time_selection_handles(name_width, ruler, right);
 	draw_string(font, Point2(pad, ruler * 0.68), vformat(TTR("%s s at %d fps"), String::num(length, 2), int(fps)), HORIZONTAL_ALIGNMENT_LEFT, name_width - pad * 2, font_size - 2, dim);
 	draw_line(Point2(0, ruler), Point2(size.width, ruler), line * Color(1, 1, 1, 3));
 
@@ -1357,6 +1405,80 @@ void MotionTimeline::_draw_timeline() {
 		const float w = 6 * EDSCALE;
 		Vector<Point2> head = { Point2(px - w, 0), Point2(px + w, 0), Point2(px, w * 1.4) };
 		draw_colored_polygon(head, accent);
+	}
+}
+
+void MotionTimeline::_draw_time_selection_band(float p_name_width, float p_ruler, float p_right, float p_bottom) {
+	const MotionTimeSelection &selection = workspace->get_time_selection();
+	if (!selection.active) {
+		return;
+	}
+	const Color accent = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+	const Color full = accent * Color(1, 1, 1, 0.13);
+	const Color none = accent * Color(1, 1, 1, 0.0);
+	float x[4];
+	for (int i = 0; i < 4; i++) {
+		x[i] = CLAMP(_time_to_x(selection.times[i]), p_name_width, p_right);
+	}
+	// The ramps fade (a straight fade: the curve is drawn on the ruler), the hold is flat.
+	if (x[1] > x[0]) {
+		const Vector<Point2> points = { Point2(x[0], p_ruler), Point2(x[1], p_ruler), Point2(x[1], p_bottom), Point2(x[0], p_bottom) };
+		const Vector<Color> colors = { none, full, full, none };
+		draw_polygon(points, colors);
+	}
+	if (x[2] > x[1]) {
+		draw_rect(Rect2(x[1], p_ruler, x[2] - x[1], p_bottom - p_ruler), full);
+	}
+	if (x[3] > x[2]) {
+		const Vector<Point2> points = { Point2(x[2], p_ruler), Point2(x[3], p_ruler), Point2(x[3], p_bottom), Point2(x[2], p_bottom) };
+		const Vector<Color> colors = { full, none, none, full };
+		draw_polygon(points, colors);
+	}
+	const Color edge = accent * Color(1, 1, 1, 0.45);
+	for (int i = 1; i <= 2; i++) {
+		if (x[i] > p_name_width && x[i] < p_right) {
+			draw_line(Point2(x[i], p_ruler), Point2(x[i], p_bottom), edge);
+		}
+	}
+}
+
+void MotionTimeline::_draw_time_selection_handles(float p_name_width, float p_ruler, float p_right) {
+	const MotionTimeSelection &selection = workspace->get_time_selection();
+	if (!selection.active) {
+		return;
+	}
+	const Color accent = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+	// The falloff's curve, its foot on the ruler's foot.
+	const float low = p_ruler - 1 * EDSCALE;
+	const float high = p_ruler * 0.42;
+	Vector<Point2> curve;
+	const double from = selection.times[0];
+	const double to = selection.times[3];
+	const int steps = 48;
+	for (int i = 0; i <= steps; i++) {
+		const double time = from + (to - from) * i / steps;
+		const float x = _time_to_x(time);
+		if (x < p_name_width || x > p_right) {
+			continue;
+		}
+		curve.push_back(Point2(x, Math::lerp(low, high, selection.weight(time))));
+	}
+	if (curve.size() >= 2) {
+		draw_polyline(curve, accent, 1.5 * EDSCALE, true);
+	}
+	const float w = 5 * EDSCALE;
+	for (int i = 0; i < 4; i++) {
+		const float x = _time_to_x(selection.times[i]);
+		if (x < p_name_width - w || x > p_right + w) {
+			continue;
+		}
+		const bool hold = i == MotionTimeSelection::HOLD_IN || i == MotionTimeSelection::HOLD_OUT;
+		const Vector<Point2> head = { Point2(x - w, low - w * 1.6), Point2(x + w, low - w * 1.6), Point2(x, low) };
+		if (hold) {
+			draw_colored_polygon(head, accent);
+		} else {
+			draw_polyline({ head[0], head[1], head[2], head[0] }, accent, 1.0 * EDSCALE, true);
+		}
 	}
 }
 

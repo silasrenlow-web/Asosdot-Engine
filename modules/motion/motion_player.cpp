@@ -385,6 +385,59 @@ void MotionPlayer::_remember(RestoreKind p_kind, Object *p_object, const Vector<
 	restores.push_back(restore);
 }
 
+Variant MotionPlayer::preview_get_original(Object *p_object, const Vector<StringName> &p_property, int p_index) const {
+	if (!p_object || p_property.is_empty()) {
+		return Variant();
+	}
+	const ObjectID id = p_object->get_instance_id();
+	const StringName part = p_property[0];
+	for (const Restore &restore : restores) {
+		if (restore.object != id) {
+			continue;
+		}
+		switch (restore.kind) {
+			case RESTORE_TRANSFORM: {
+				if (p_index >= 0) {
+					break;
+				}
+				const Transform3D transform = restore.a;
+				if (part == SNAME("position")) {
+					return transform.origin;
+				} else if (part == SNAME("rotation")) {
+					return transform.basis.get_rotation_quaternion();
+				} else if (part == SNAME("scale")) {
+					return transform.basis.get_scale();
+				}
+			} break;
+			case RESTORE_BONE: {
+				if (restore.index != p_index) {
+					break;
+				}
+				if (part == SNAME("position")) {
+					return restore.a;
+				} else if (part == SNAME("rotation")) {
+					return restore.b;
+				} else if (part == SNAME("scale")) {
+					return restore.c;
+				}
+			} break;
+			case RESTORE_BLEND_SHAPE: {
+				if (restore.index == p_index && part == SNAME("blend_shape")) {
+					return restore.a;
+				}
+			} break;
+			case RESTORE_PROPERTY: {
+				if (restore.property == p_property) {
+					return restore.a;
+				}
+			} break;
+			default:
+				break;
+		}
+	}
+	return Variant();
+}
+
 void MotionPlayer::_remember_track(int p_track, Node *p_context) {
 	const NodePath path = playback->track_get_path(p_track);
 	Node *node = p_context->get_node_or_null(NodePath(path.get_names(), false));

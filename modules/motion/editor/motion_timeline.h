@@ -44,6 +44,7 @@ public:
 		PICK_KEY,
 		PICK_SWITCH_KEY,
 		PICK_SUMMARY_KEY,
+		PICK_TIME_HANDLE, // index: MotionTimeSelection::Handle.
 	};
 
 	struct Row {
@@ -77,6 +78,8 @@ private:
 		DRAG_KEYS,
 		DRAG_SWITCH_KEY,
 		DRAG_PAN,
+		DRAG_TIME_NEW,
+		DRAG_TIME_HANDLE,
 	};
 
 	MotionWorkspace *workspace = nullptr;
@@ -130,6 +133,8 @@ private:
 	void _apply_switch_drag(double p_delta);
 	void _finish_drag(bool p_commit);
 	void _draw_timeline();
+	void _draw_time_selection_band(float p_name_width, float p_ruler, float p_right, float p_bottom);
+	void _draw_time_selection_handles(float p_name_width, float p_ruler, float p_right);
 	void _draw_waveform(const Ref<Resource> &p_stream, const Rect2 &p_rect, double p_clip_in, double p_pitch, const Color &p_color);
 	void _preview_updated(ObjectID p_id);
 

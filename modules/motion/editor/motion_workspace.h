@@ -7,6 +7,7 @@
 #pragma once
 
 #include "../motion_animation.h"
+#include "motion_falloff.h"
 
 #include "editor/animation/animation_player_editor_plugin.h"
 #include "scene/gui/box_container.h"
@@ -54,6 +55,19 @@ public:
 	enum EventMenu {
 		EVENT_CALL,
 		EVENT_TRANSMIT,
+	};
+
+	enum TimeOperation {
+		TIME_HOLD,
+		TIME_REST,
+		TIME_SMOOTH,
+		TIME_THIN,
+	};
+
+	enum TimeMenu {
+		TIME_MENU_SELECT_ALL = 10,
+		TIME_MENU_CLEAR,
+		TIME_MENU_SHAPE = 20, // + MotionTimeSelection::Shape.
 	};
 
 private:
@@ -104,6 +118,8 @@ private:
 	VBoxContainer *timeline_panel = nullptr;
 	Button *show_all_button = nullptr;
 	MenuButton *event_menu = nullptr;
+	MenuButton *time_menu = nullptr;
+	MotionTimeSelection time_selection;
 	MotionTimeline *timeline = nullptr;
 
 	MotionItemEdit *item_edit = nullptr;
@@ -179,6 +195,14 @@ private:
 	void _sound_chosen(const PackedStringArray &p_paths);
 	void _history_changed();
 
+	// The time selection.
+	Node *_track_node(const NodePath &p_path) const;
+	Variant _track_original(const NodePath &p_path, Animation::TrackType p_type) const;
+	Variant _track_rest(const NodePath &p_path, Animation::TrackType p_type) const;
+	LocalVector<int> _operation_tracks() const;
+	void _time_menu_pressed(int p_id);
+	void _update_time_menu();
+
 protected:
 	void _notification(int p_what);
 	static void _bind_methods();
@@ -245,6 +269,19 @@ public:
 	VBoxContainer *get_timeline_panel() const { return timeline_panel; }
 	MotionTimeline *get_timeline() const { return timeline; }
 	String get_subtitle_text() const;
+
+	// The time selection: a key inside it changes the motion around the playhead with a falloff.
+	const MotionTimeSelection &get_time_selection() const { return time_selection; }
+	void set_time_selection_value(const MotionTimeSelection &p_selection);
+	void set_time_selection(double p_ramp_in, double p_hold_in, double p_hold_out, double p_ramp_out);
+	void clear_time_selection();
+	PackedFloat64Array get_time_selection_times() const;
+	void set_time_selection_shape(int p_shape);
+	int get_time_selection_shape() const { return time_selection.shape; }
+	float get_falloff_weight(double p_time) const { return time_selection.weight(p_time); }
+	// Hold, Rest, Smooth or Thin over the time selection (or all of it without one), on the
+	// tracks the timeline shows. One undo step.
+	void time_selection_operation(int p_operation);
 
 	Dictionary get_layout() const;
 	void set_layout(const Dictionary &p_layout);
