@@ -144,6 +144,14 @@ public:
 	// an element found by its path from p_context, Camera3D:current keys become shots,
 	// audio tracks become sound clips. What was here before is replaced.
 	Error import_animation(const Ref<Animation> &p_animation, Node *p_animation_root, Node *p_context);
+	// The other way: an ordinary Animation for an AnimationPlayer whose root node is p_animation_root.
+	// Elements are found from p_context as a MotionPlayer would find them. Tracks get the paths of
+	// what their elements found, shots become the cameras' `current`, switches `visible` and
+	// `process_mode`, sounds on AudioStreamPlayer elements audio tracks. What an AnimationPlayer
+	// can't do (owned elements, sounds elsewhere, subtitles, camera blends) is left out and listed
+	// in r_notes.
+	Ref<Animation> bake_animation(Node *p_animation_root, Node *p_context, PackedStringArray *r_notes = nullptr) const;
+	Ref<Animation> _bake_animation_bind(Node *p_animation_root, Node *p_context) const;
 
 	MotionAnimation();
 };

@@ -2,7 +2,7 @@
 
 A `.maa` file ("Motion Animated Animation") is a cutscene: the things it moves, their animation, which camera is on screen when, sounds (3D ones ride on a character or sit at a point), subtitles, and on/off switches. A `MotionPlayer` plays it in a level and gives everything back when it ends.
 
-A cutscene is made in the **Motion** tab, over the level it plays in. It can also be made from an AnimationPlayer animation or from code. Rig controls, falloff posing, a graph view and a pilot camera come in later parts.
+A cutscene is made in the **Motion** tab, over the level it plays in. It can also be made from an AnimationPlayer animation or from code, and baked back into one. **Cutscene > Guide** in the tab walks through making one.
 
 ## Make one in the Motion tab
 
@@ -50,6 +50,24 @@ The **Time Selection** menu also works on the tracks the timeline shows (the sel
 **Graph** (in the timeline bar) shows the numbers of the shown tracks as curves: the selected controls' and elements', or every element's with **Show All**. The timeline shrinks to its ruler, which stays in charge of time: the playhead, zoom, scroll and the time selection work there as before, and the curves line up with it. The time selection is drawn behind the curves too, and its falloff edits and menu work as in the key rows.
 
 It is the same Graph Editor as the Animation panel's, with its View, Select, Channel and Key menus and Blender's keys: G to grab, S to scale, T for interpolation, V for handles, N for the key's numbers, I to key every curve at the playhead. An edit there is one undo step in the cutscene's history, like the rest of the tab, and the viewer follows a drag while it happens. Ctrl+Tab in the curves, or the Graph button, goes back to the keys.
+
+## Shots: Pilot and Monitor
+
+A shot puts a camera element on screen from its start on: select the camera element and press the Shots lane's **+**. Three ways to see it:
+
+- **Shot View** (the camera button) looks through the shot's camera, with its subtitles.
+- **Pilot** flies the shot's camera with the view's own navigation (orbit, pan, freelook), as SFM's pilot does. The view starts where the camera is. **Key** then keys the camera, not the selection. Seeking, a cut to another shot, a key or an undo takes the view to where the camera is there, and turning Pilot off gives the view back as it was. The view has no roll, so a camera moved by the pilot loses any roll it had. Shot View turns the pilot off.
+- **Monitor** (on by default) shows what the shot's camera sees under the controls while you work in the view, as the game would see it: no gizmos or grid. It hides in Shot View and while piloting, which look through the camera already.
+
+## Bake to an AnimationPlayer
+
+**Cutscene > Bake to AnimationPlayer** turns the cutscene into an ordinary animation, named after its file, in the AnimationPlayer selected in the level, or in a new **CutscenePlayer** under the scene's root. Baking again replaces it. It is one undo step of the scene, which it changes.
+
+- Tracks get the paths of what their elements find in the level, from the AnimationPlayer's root node. Method and Transmit keys and markers come along.
+- Shots become keys of the cameras' `current`, on/off switches keys of `visible` and `process_mode`, and sound clips on an AudioStreamPlayer or AudioStreamPlayer3D element audio keys.
+- What an AnimationPlayer can't do is left out and listed when it's done: the cutscene's own elements (cameras, points, scenes it makes), sounds on anything else, sound fades, subtitles and camera blends.
+
+From code, `MotionAnimation.bake_animation(animation_root, context)` does the same.
 
 ## Play one
 
@@ -120,6 +138,8 @@ The **Skip Action** (`ui_cancel` by default) skips, after **Skip Hold Time** sec
 
 A `.maa` is written in Godot's text resource syntax, with its uid in the header, so it diffs well and its dependencies move with it. Lists are saved the way an Animation saves its tracks (`sounds/0/volume_db = -6.0`), and only fields that differ from their defaults are written. `maa_version` says which version wrote the file. Fields from a newer version are skipped when an older engine reads it.
 
+An export converts it to binary, as it does `.tres` files, when **Convert Text Resources to Binary** is on (the default). The game loads `res://….maa` as before, through the export's remap.
+
 ## Tests
 
 `misc/scripts/test_motion_player.py --engine bin/asosdot.windows.editor.x86_64.console.exe` runs the headless checks of the resource, the file and the player at a fixed 60 fps. It then opens the editor headless to check that a saved `.maa` gets its uid and that the AnimationPlayer button works.
@@ -131,3 +151,5 @@ A `.maa` is written in Godot's text resource syntax, with its uid in the header,
 `misc/scripts/test_motion_falloff.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the time selection: the four falloff shapes against fixed numbers, a raise made inside a selection (full in the hold, half mid-ramp, nothing outside, the ramp keys thinned, one undo step, undo and redo), a first key on an unkeyed node staying local, and Hold, Rest, Smooth and Thin on the values they leave.
 
 `misc/scripts/test_motion_graph.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the Graph view: the timeline shrinking to its ruler, only the selected element's curves (all with Show All), a click on the ruler above a key landing on that key's time, a key dragged up changing that number only while the viewer follows, one undo step that the curves follow after the undo puts in another Animation, redo, and Ctrl+Tab back to the key rows. `misc/scripts/test_graph_editor.py` covers the same Graph Editor in the Animation panel.
+
+`misc/scripts/test_motion_shots.py --engine bin/asosdot.windows.editor.x86_64.exe` checks Pilot (the view going to the shot's camera, navigating moving the camera, Key keying it, a seek taking camera and view to the key, the view given back, Shot View turning it off, a cut to the cutscene's own camera), the Monitor showing and hiding, Bake (a new AnimationPlayer, the level's paths, camera cuts, on/off keys, an audio track, what was left out, one undo step, paths from a player under a node, a second bake replacing the first), a save as binary, and an exported pack that a game loads the .maa from.

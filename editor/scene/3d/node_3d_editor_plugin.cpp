@@ -4937,6 +4937,16 @@ void Node3DEditorViewport::_sync_cursor_from_transform(const Transform3D &p_tran
 	view_3d_controller->cursor.pos = p_transform.origin - basis.get_column(2) * distance;
 }
 
+void Node3DEditorViewport::set_view_camera_transform(const Transform3D &p_transform, real_t p_fov) {
+	_sync_cursor_from_transform(p_transform);
+	if (p_fov > 0.0 && spatial_editor->get_fov() > 0.0) {
+		view_3d_controller->cursor.fov_scale = CLAMP(p_fov / spatial_editor->get_fov(), View3DControllerConsts::CAMERA_MIN_FOV_SCALE, View3DControllerConsts::CAMERA_MAX_FOV_SCALE);
+	}
+	view_3d_controller->update_camera(0);
+	// Now, not when the controller next says it moved: the caller reads the camera back.
+	_cursor_interpolated();
+}
+
 void Node3DEditorViewport::_update_centered_labels() {
 	if (cinema_label->is_visible()) {
 		cinema_label->reset_size();

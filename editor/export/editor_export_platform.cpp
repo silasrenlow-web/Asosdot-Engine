@@ -62,6 +62,7 @@
 #include "scene/gui/rich_text_label.h"
 #include "scene/main/node.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/resource_format_text.h"
 #include "scene/resources/texture.h"
 
 class EditorExportSaveProxy {
@@ -1711,7 +1712,8 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 				export_path = path;
 			} else {
 				// Customization only happens if plugins did not take care of it before.
-				bool force_binary = convert_text_to_binary && (path.has_extension("tres") || path.has_extension("tscn"));
+				// Asosdot: and the text formats of modules, such as cutscenes (.maa).
+				bool force_binary = convert_text_to_binary && (path.has_extension("tres") || path.has_extension("tscn") || ResourceFormatLoaderText::is_custom_extension(path.get_extension()));
 				export_path = _export_customize(path, customize_resources_plugins, customize_scenes_plugins, export_cache, export_base_path, force_binary);
 
 				if (export_path != path) {

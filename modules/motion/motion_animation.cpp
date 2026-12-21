@@ -13,6 +13,7 @@
 #include "scene/3d/skeleton_3d.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/main/node.h"
+#include "scene/main/scene_tree.h"
 #include "servers/audio/audio_stream.h"
 
 namespace {
@@ -794,6 +795,189 @@ Error MotionAnimation::import_animation(const Ref<Animation> &p_animation, Node 
 	return OK;
 }
 
+Ref<Animation> MotionAnimation::bake_animation(Node *p_animation_root, Node *p_context, PackedStringArray *r_notes) const {
+	ERR_FAIL_NULL_V(p_animation_root, Ref<Animation>());
+	ERR_FAIL_NULL_V(p_context, Ref<Animation>());
+	Ref<Animation> result;
+	result.instantiate();
+	result->set_length(length);
+	result->set_step(1.0 / MAX(1.0, fps));
+	PackedStringArray notes;
+	auto note = [&](const String &p_note) {
+		if (!notes.has(p_note)) {
+			notes.push_back(p_note);
+		}
+	};
+
+	// What each element finds, as a MotionPlayer would: its path from the context, else the first
+	// node of its group. Owned elements exist only while a cutscene plays.
+	HashMap<StringName, Node *> found;
+	for (const Dictionary &element : lists[LIST_ELEMENTS]) {
+		const StringName name = element["name"];
+		if (int(element.get("source", SOURCE_FIND)) == SOURCE_OWNED) {
+			note(vformat(RTR("\"%s\" is made by the cutscene, so it has nothing to animate in the level: its tracks are left out."), name));
+			continue;
+		}
+		Node *node = nullptr;
+		const NodePath path = element.get("path", NodePath());
+		if (!path.is_empty()) {
+			node = p_context->get_node_or_null(path);
+		} else if (!StringName(element.get("group", StringName())).is_empty() && p_context->is_inside_tree()) {
+			node = p_context->get_tree()->get_first_node_in_group(element["group"]);
+		}
+		if (node) {
+			found[name] = node;
+		} else {
+			note(vformat(RTR("\"%s\" isn't found in the level: its tracks are left out."), name));
+		}
+	}
+	auto path_to = [&](Node *p_node, const Vector<StringName> &p_subnames) -> NodePath {
+		const NodePath to = p_animation_root->get_path_to(p_node);
+		return NodePath(to.get_names(), p_subnames, false);
+	};
+
+	// Tracks: the element's name gives way to the path of what it found.
+	if (animation.is_valid()) {
+		for (int t = 0; t < animation->get_track_count(); t++) {
+			const NodePath path = animation->track_get_path(t);
+			if (animation->track_get_type(t) == Animation::TYPE_TRANSMIT) {
+				animation->copy_track(t, result);
+				continue;
+			}
+			Node *node = nullptr;
+			const StringName element = get_track_element(t);
+			if (!String(element).is_empty()) {
+				Node **base = found.getptr(element);
+				if (!base) {
+					continue; // Noted above.
+				}
+				node = *base;
+				for (int n = 1; node && n < path.get_name_count(); n++) {
+					node = node->get_node_or_null(NodePath(String(path.get_name(n))));
+				}
+			} else {
+				node = p_context->get_node_or_null(NodePath(path.get_names(), path.is_absolute()));
+			}
+			if (!node) {
+				note(vformat(RTR("The track \"%s\" animates nothing in the level: it is left out."), String(path)));
+				continue;
+			}
+			animation->copy_track(t, result);
+			result->track_set_path(result->get_track_count() - 1, path_to(node, path.get_subnames()));
+		}
+		for (const String &marker : animation->get_marker_names()) {
+			result->add_marker(marker, animation->get_marker_time(marker));
+			result->set_marker_color(marker, animation->get_marker_color(marker));
+		}
+	}
+
+	// Shots: each camera on from its shot's start, off from the next shot's.
+	HashMap<StringName, int> camera_tracks;
+	const Vector<StringName> current = { SNAME("current") };
+	for (const Dictionary &shot : lists[LIST_SHOTS]) {
+		const StringName camera = shot["camera"];
+		Node **node = found.getptr(camera);
+		if (!node || !Object::cast_to<Camera3D>(*node)) {
+			note(vformat(RTR("The shots on \"%s\" are left out: only cameras found in the level can be cut to."), camera));
+			continue;
+		}
+		if (!camera_tracks.has(camera)) {
+			const int track = result->add_track(Animation::TYPE_VALUE);
+			result->track_set_path(track, path_to(*node, current));
+			result->value_track_set_update_mode(track, Animation::UPDATE_DISCRETE);
+			camera_tracks[camera] = track;
+		}
+		if (double(shot.get("blend", 0.0)) > 0.0) {
+			note(RTR("Camera blends are left out: an AnimationPlayer cuts."));
+		}
+	}
+	for (const Dictionary &shot : lists[LIST_SHOTS]) {
+		const StringName camera = shot["camera"];
+		if (!camera_tracks.has(camera)) {
+			continue;
+		}
+		const double start = shot["start"];
+		for (const KeyValue<StringName, int> &E : camera_tracks) {
+			result->track_insert_key(E.value, start, E.key == camera);
+		}
+	}
+
+	// Switches.
+	for (const Dictionary &lane : lists[LIST_SWITCHES]) {
+		const StringName element = lane["element"];
+		Node **node = found.getptr(element);
+		if (!node) {
+			continue;
+		}
+		const int mode = lane.get("mode", SWITCH_BOTH);
+		const PackedFloat64Array times = lane.get("times", PackedFloat64Array());
+		const PackedByteArray states = lane.get("states", PackedByteArray());
+		const bool has_visible = (mode == SWITCH_VISIBLE || mode == SWITCH_BOTH) && (*node)->has_method(SNAME("set_visible"));
+		const bool has_process = mode == SWITCH_PROCESS || mode == SWITCH_BOTH;
+		int visible_track = -1;
+		int process_track = -1;
+		if (has_visible) {
+			visible_track = result->add_track(Animation::TYPE_VALUE);
+			result->track_set_path(visible_track, path_to(*node, { SNAME("visible") }));
+			result->value_track_set_update_mode(visible_track, Animation::UPDATE_DISCRETE);
+		}
+		if (has_process) {
+			process_track = result->add_track(Animation::TYPE_VALUE);
+			result->track_set_path(process_track, path_to(*node, { SNAME("process_mode") }));
+			result->value_track_set_update_mode(process_track, Animation::UPDATE_DISCRETE);
+		}
+		for (int k = 0; k < MIN(times.size(), states.size()); k++) {
+			const bool on = states[k] != 0;
+			if (visible_track >= 0) {
+				result->track_insert_key(visible_track, times[k], on);
+			}
+			if (process_track >= 0) {
+				result->track_insert_key(process_track, times[k], int(on ? Node::PROCESS_MODE_INHERIT : Node::PROCESS_MODE_DISABLED));
+			}
+		}
+	}
+
+	// Sounds, on players the level has.
+	HashMap<StringName, int> audio_tracks;
+	for (const Dictionary &clip : lists[LIST_SOUNDS]) {
+		const StringName attach = clip.get("attach", StringName());
+		Node **node = found.getptr(attach);
+		if (!node || !(Object::cast_to<AudioStreamPlayer>(*node) || Object::cast_to<AudioStreamPlayer3D>(*node))) {
+			note(RTR("Sounds are left out unless their element is an AudioStreamPlayer or AudioStreamPlayer3D in the level."));
+			continue;
+		}
+		const Ref<AudioStream> stream = clip.get("stream", Ref<AudioStream>());
+		if (stream.is_null()) {
+			continue;
+		}
+		if (!audio_tracks.has(attach)) {
+			const int track = result->add_track(Animation::TYPE_AUDIO);
+			result->track_set_path(track, path_to(*node, Vector<StringName>()));
+			audio_tracks[attach] = track;
+		}
+		const int track = audio_tracks[attach];
+		const double clip_in = clip.get("clip_in", 0.0);
+		const double duration = clip.get("duration", 0.0);
+		const double end_offset = duration > 0.0 && stream->get_length() > 0.0 ? MAX(0.0, stream->get_length() - clip_in - duration) : 0.0;
+		const int key = result->audio_track_insert_key(track, clip["start"], stream, clip_in, end_offset);
+		result->audio_track_set_key_volume_db(track, key, clip.get("volume_db", 0.0));
+		if (double(clip.get("fade_in", 0.0)) > 0.0 || double(clip.get("fade_out", 0.0)) > 0.0) {
+			note(RTR("Sound fades are left out."));
+		}
+	}
+	if (!lists[LIST_SUBTITLES].is_empty()) {
+		note(RTR("Subtitles are left out: an AnimationPlayer has nowhere to show them."));
+	}
+	if (r_notes) {
+		*r_notes = notes;
+	}
+	return result;
+}
+
+Ref<Animation> MotionAnimation::_bake_animation_bind(Node *p_animation_root, Node *p_context) const {
+	return bake_animation(p_animation_root, p_context);
+}
+
 // Storage.
 
 bool MotionAnimation::_set(const StringName &p_name, const Variant &p_value) {
@@ -944,6 +1128,7 @@ void MotionAnimation::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_switch_state", "index", "time"), &MotionAnimation::get_switch_state);
 
 	ClassDB::bind_method(D_METHOD("import_animation", "animation", "animation_root", "context"), &MotionAnimation::import_animation);
+	ClassDB::bind_method(D_METHOD("bake_animation", "animation_root", "context"), &MotionAnimation::_bake_animation_bind);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "length", PROPERTY_HINT_RANGE, "0.001,3600,0.001,or_greater,suffix:s"), "set_length", "get_length");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fps", PROPERTY_HINT_RANGE, "1,240,1"), "set_fps", "get_fps");

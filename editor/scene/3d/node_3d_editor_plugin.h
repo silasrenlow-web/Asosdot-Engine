@@ -537,6 +537,9 @@ public:
 	void switch_preview_camera(Camera3D *p_new_camera);
 	// Asosdot: seeing the scene through its current camera, as the View menu's Cinematic Preview does.
 	void set_cinematic_preview(bool p_enabled);
+	// Asosdot: puts the view's camera at p_transform at once (without roll, which the view has none
+	// of), with the field of view p_fov when it's above 0. The Motion tab pilots a shot camera so.
+	void set_view_camera_transform(const Transform3D &p_transform, real_t p_fov = 0.0);
 	bool is_cinematic_preview() const { return previewing_cinema; }
 	void set_state(const Dictionary &p_state);
 	Dictionary get_state() const;

@@ -12,6 +12,8 @@
 #include "editor/animation/animation_player_editor_plugin.h"
 #include "scene/gui/box_container.h"
 
+class AcceptDialog;
+class AsosdotCameraView;
 class AsosdotGraphEditor;
 class Button;
 class ConfirmationDialog;
@@ -45,6 +47,8 @@ public:
 		FILE_SAVE,
 		FILE_SAVE_AS,
 		FILE_SETTINGS,
+		FILE_BAKE,
+		FILE_GUIDE,
 	};
 
 	enum AddMenu {
@@ -102,6 +106,26 @@ private:
 	Label *timecode = nullptr;
 	Button *path_button = nullptr;
 	Button *onion_button = nullptr;
+	Button *pilot_button = nullptr;
+	Button *monitor_button = nullptr;
+	Button *guide_button = nullptr;
+
+	// Pilot: the view steers the shot's camera. The camera as last left by the pilot and the view
+	// as last seen, to tell the user's navigating from a seek or a cut moving the camera.
+	bool pilot = false;
+	ObjectID pilot_camera;
+	Transform3D pilot_camera_last;
+	Transform3D pilot_view_last;
+	Transform3D pilot_saved_view;
+	real_t pilot_saved_fov = 0.0;
+
+	// The shot monitor: the shot's camera at the playhead, under the controls.
+	VBoxContainer *monitor_panel = nullptr;
+	Label *monitor_label = nullptr;
+	AsosdotCameraView *monitor = nullptr;
+
+	AcceptDialog *guide_dialog = nullptr;
+	Dictionary last_bake;
 
 	// Elements.
 	Label *title = nullptr;
@@ -194,6 +218,10 @@ private:
 	void _play_pressed();
 	void _rewind_pressed();
 	void _shot_toggled(bool p_pressed);
+	Camera3D *_get_shot_camera(StringName *r_element = nullptr) const;
+	void _update_pilot();
+	void _update_monitor();
+	void _bake_pressed();
 	void _apply_shot_view();
 	void _update_timecode();
 	void _event_menu_pressed(int p_id);
@@ -278,6 +306,17 @@ public:
 	VBoxContainer *get_timeline_panel() const { return timeline_panel; }
 	MotionTimeline *get_timeline() const { return timeline; }
 	String get_subtitle_text() const;
+
+	// Pilot: navigating the view moves the shot's camera at the playhead; Key keys it.
+	void set_pilot(bool p_pilot);
+	bool is_pilot() const { return pilot; }
+	void set_monitor_visible(bool p_visible);
+	bool is_monitor_shown() const;
+	// Bakes the cutscene into an AnimationPlayer of the level (a new one under the scene's root
+	// when p_player is null), as an animation named after the file. One undo step of the scene.
+	// Returns "player" (its path from the scene root), "animation" and "notes" (what was left out).
+	Dictionary bake_to_animation_player(Node *p_player);
+	void show_guide();
 
 	// The Graph view: the shown tracks' numbers as curves under the ruler, instead of key rows.
 	void set_graph_view(bool p_graph);

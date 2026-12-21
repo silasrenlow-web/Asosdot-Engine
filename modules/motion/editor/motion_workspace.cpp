@@ -15,6 +15,7 @@
 #include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "editor/animation/animation_camera_monitor.h"
 #include "editor/animation/animation_graph_editor.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/docks/inspector_dock.h"
@@ -32,15 +33,18 @@
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/animation/animation_player.h"
 #include "scene/gui/button.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/label.h"
 #include "scene/gui/menu_button.h"
+#include "scene/gui/rich_text_label.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/tree.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
+#include "scene/resources/animation_library.h"
 #include "scene/resources/packed_scene.h"
 
 namespace {
@@ -336,6 +340,12 @@ void MotionWorkspace::_do_file_action(int p_id) {
 		} break;
 		case FILE_SETTINGS:
 			inspect_settings();
+			break;
+		case FILE_BAKE:
+			_bake_pressed();
+			break;
+		case FILE_GUIDE:
+			show_guide();
 			break;
 	}
 }
@@ -1114,6 +1124,14 @@ void MotionWorkspace::_key_pressed() {
 		show_message(TTR("Open or make a cutscene first."));
 		return;
 	}
+	if (pilot) {
+		// Piloting: the camera being steered is what gets keyed.
+		StringName element;
+		if (_get_shot_camera(&element) && !String(element).is_empty()) {
+			key_element(element);
+			return;
+		}
+	}
 	const List<Node *> selected = EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list();
 	if (selected.is_empty()) {
 		show_message(TTR("Select what to key: a node, or bones of a skeleton."));
@@ -1674,6 +1692,9 @@ void MotionWorkspace::_rewind_pressed() {
 
 void MotionWorkspace::_shot_toggled(bool p_pressed) {
 	shot_view = p_pressed;
+	if (shot_view) {
+		set_pilot(false);
+	}
 	_apply_shot_view();
 }
 
@@ -1682,7 +1703,207 @@ void MotionWorkspace::_apply_shot_view() {
 		return;
 	}
 	// Through the scene's current camera, which the preview makes the shot's camera.
-	Node3DEditor::get_singleton()->get_editor_viewport(0)->set_cinematic_preview(active && shot_view);
+	Node3DEditor::get_singleton()->get_editor_viewport(0)->set_cinematic_preview(active && shot_view && !pilot);
+}
+
+Camera3D *MotionWorkspace::_get_shot_camera(StringName *r_element) const {
+	MotionPlayer *preview = _get_preview();
+	if (!preview || !preview->is_active() || motion.is_null()) {
+		return nullptr;
+	}
+	const int shot = preview->get_current_shot();
+	if (shot < 0 || shot >= motion->get_item_count(MotionAnimation::LIST_SHOTS)) {
+		return nullptr;
+	}
+	if (r_element) {
+		*r_element = motion->get_item_field(MotionAnimation::LIST_SHOTS, shot, "camera");
+	}
+	return preview->get_shot_camera();
+}
+
+// Pilot.
+
+void MotionWorkspace::set_pilot(bool p_pilot) {
+	if (pilot == p_pilot) {
+		return;
+	}
+	Node3DEditorViewport *view = Node3DEditor::get_singleton() ? Node3DEditor::get_singleton()->get_editor_viewport(0) : nullptr;
+	if (p_pilot && !_get_shot_camera()) {
+		pilot_button->set_pressed_no_signal(false);
+		show_message(TTR("There is no shot at the playhead to pilot. Add a shot with a camera first."));
+		return;
+	}
+	pilot = p_pilot;
+	pilot_button->set_pressed_no_signal(pilot);
+	pilot_camera = ObjectID();
+	if (view) {
+		if (pilot) {
+			// The view comes back where it was when the pilot gets out.
+			pilot_saved_view = view->get_camera_3d()->get_global_transform();
+			pilot_saved_fov = view->get_camera_3d()->get_fov();
+		} else {
+			view->set_view_camera_transform(pilot_saved_view, pilot_saved_fov);
+		}
+	}
+	_apply_shot_view();
+	_update_pilot();
+	_update_monitor();
+}
+
+void MotionWorkspace::_update_pilot() {
+	if (!pilot) {
+		return;
+	}
+	Node3DEditorViewport *view = Node3DEditor::get_singleton() ? Node3DEditor::get_singleton()->get_editor_viewport(0) : nullptr;
+	Camera3D *camera = _get_shot_camera();
+	if (!view || !camera) {
+		pilot_camera = ObjectID();
+		return;
+	}
+	const Transform3D camera_transform = camera->get_global_transform();
+	if (camera->get_instance_id() != pilot_camera || !camera_transform.is_equal_approx(pilot_camera_last)) {
+		// A cut, a seek, a key or an undo moved the camera: the view goes with it.
+		view->set_view_camera_transform(camera_transform, camera->get_fov());
+		pilot_camera = camera->get_instance_id();
+		pilot_camera_last = camera_transform;
+		pilot_view_last = view->get_camera_3d()->get_global_transform();
+		return;
+	}
+	const Transform3D view_transform = view->get_camera_3d()->get_global_transform();
+	if (!view_transform.is_equal_approx(pilot_view_last)) {
+		// The view was navigated: the camera follows it.
+		camera->set_global_transform(view_transform);
+		pilot_camera_last = camera->get_global_transform();
+		pilot_view_last = view_transform;
+		if (Node3DEditor::get_singleton()) {
+			Node3DEditor::get_singleton()->update_transform_gizmo();
+		}
+	}
+}
+
+// The shot monitor.
+
+void MotionWorkspace::set_monitor_visible(bool p_visible) {
+	monitor_button->set_pressed_no_signal(p_visible);
+	_update_monitor();
+}
+
+bool MotionWorkspace::is_monitor_shown() const {
+	return monitor_panel->is_visible();
+}
+
+void MotionWorkspace::_update_monitor() {
+	StringName element;
+	Camera3D *camera = _get_shot_camera(&element);
+	// Shot View and the pilot already look through the shot's camera.
+	const bool shown = active && monitor_button->is_pressed() && !shot_view && !pilot && motion.is_valid();
+	monitor_panel->set_visible(shown);
+	if (!shown) {
+		monitor->set_camera(nullptr);
+		return;
+	}
+	monitor->set_camera(camera);
+	const String text = camera ? vformat(TTR("Shot: %s"), element) : TTR("No shot at the playhead");
+	if (monitor_label->get_text() != text) {
+		monitor_label->set_text(text);
+	}
+	if (camera) {
+		const Size2 size = Node3DEditor::get_singleton() ? Node3DEditor::get_singleton()->get_editor_viewport(0)->get_size() : Size2(16, 9);
+		monitor->set_aspect(size.height > 0 ? size.width / size.height : 16.0f / 9.0f);
+	}
+}
+
+// Bake.
+
+void MotionWorkspace::_bake_pressed() {
+	Node *player = nullptr;
+	for (Node *node : EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list()) {
+		if (Object::cast_to<AnimationPlayer>(node)) {
+			player = node;
+			break;
+		}
+	}
+	const Dictionary result = bake_to_animation_player(player);
+	if (result.is_empty()) {
+		return;
+	}
+	String text = vformat(TTR("Baked into %s as \"%s\"."), String(result["player"]), String(result["animation"]));
+	const PackedStringArray notes = result["notes"];
+	for (const String &line : notes) {
+		text += "\n" + line;
+	}
+	EditorToaster::get_singleton()->popup_str(text, notes.is_empty() ? EditorToaster::SEVERITY_INFO : EditorToaster::SEVERITY_WARNING);
+}
+
+Dictionary MotionWorkspace::bake_to_animation_player(Node *p_player) {
+	Node *root = _get_scene_root();
+	if (motion.is_null() || !root) {
+		show_message(TTR("Open or make a cutscene first, with its level open."));
+		return Dictionary();
+	}
+	AnimationPlayer *player = Object::cast_to<AnimationPlayer>(p_player);
+	const bool made = !player;
+	if (made) {
+		player = memnew(AnimationPlayer);
+		String name = "CutscenePlayer";
+		for (int n = 2; root->has_node(NodePath(name)); n++) {
+			name = "CutscenePlayer" + itos(n);
+		}
+		player->set_name(name);
+	}
+	Node *animation_root = made ? root : player->get_node_or_null(player->get_root_node());
+	if (!animation_root) {
+		show_message(TTR("The AnimationPlayer's root node isn't found."));
+		return Dictionary();
+	}
+	PackedStringArray notes;
+	const Ref<Animation> baked = motion->bake_animation(animation_root, root, &notes);
+	ERR_FAIL_COND_V(baked.is_null(), Dictionary());
+	String name = motion->get_path().is_resource_file() ? motion->get_path().get_file().get_basename() : String("cutscene");
+	name = AnimationLibrary::validate_library_name(name);
+	if (name.is_empty()) {
+		name = "cutscene";
+	}
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Bake Cutscene"), UndoRedo::MERGE_DISABLE, root);
+	if (made) {
+		undo_redo->add_do_method(root, "add_child", player, true);
+		undo_redo->add_do_method(player, "set_owner", root);
+		undo_redo->add_do_reference(player);
+		undo_redo->add_undo_method(root, "remove_child", player);
+	}
+	Ref<AnimationLibrary> library = made || !player->has_animation_library(StringName()) ? Ref<AnimationLibrary>() : player->get_animation_library(StringName());
+	if (library.is_null()) {
+		library.instantiate();
+		library->add_animation(name, baked);
+		undo_redo->add_do_method(player, "add_animation_library", StringName(), library);
+		undo_redo->add_undo_method(player, "remove_animation_library", StringName());
+	} else {
+		const Ref<Animation> old = library->has_animation(name) ? library->get_animation(name) : Ref<Animation>();
+		if (old.is_valid()) {
+			undo_redo->add_do_method(library.ptr(), "remove_animation", name);
+		}
+		undo_redo->add_do_method(library.ptr(), "add_animation", name, baked);
+		undo_redo->add_undo_method(library.ptr(), "remove_animation", name);
+		if (old.is_valid()) {
+			undo_redo->add_undo_method(library.ptr(), "add_animation", name, old);
+		}
+	}
+	undo_redo->commit_action();
+
+	Dictionary result;
+	result["player"] = root->get_path_to(player);
+	result["animation"] = name;
+	result["notes"] = notes;
+	last_bake = result;
+	return result;
+}
+
+// The guide.
+
+void MotionWorkspace::show_guide() {
+	guide_dialog->popup_centered_clamped(Size2(620, 560) * EDSCALE, 0.8);
 }
 
 void MotionWorkspace::_update_timecode() {
@@ -1730,6 +1951,7 @@ void MotionWorkspace::set_active(bool p_active) {
 		timeline->update_rows();
 		_queue_rebuild();
 	} else {
+		set_pilot(false);
 		_apply_full_space(false);
 		controls->set_active(false);
 		if (AnimationPlayerEditor::get_keying_target() == this) {
@@ -1815,6 +2037,8 @@ void MotionWorkspace::_notification(int p_what) {
 			if (rebuild_queued) {
 				_update_preview();
 			}
+			_update_pilot();
+			_update_monitor();
 			if (graph_preview_queued) {
 				graph_preview_queued = false;
 				MotionPlayer *graph_preview = _get_preview();
@@ -1890,6 +2114,12 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
 	ClassDB::bind_method(D_METHOD("time_selection_operation", "operation"), &MotionWorkspace::time_selection_operation);
 	ClassDB::bind_method(D_METHOD("set_graph_view", "graph"), &MotionWorkspace::set_graph_view);
+	ClassDB::bind_method(D_METHOD("set_pilot", "pilot"), &MotionWorkspace::set_pilot);
+	ClassDB::bind_method(D_METHOD("is_pilot"), &MotionWorkspace::is_pilot);
+	ClassDB::bind_method(D_METHOD("set_monitor_visible", "visible"), &MotionWorkspace::set_monitor_visible);
+	ClassDB::bind_method(D_METHOD("is_monitor_shown"), &MotionWorkspace::is_monitor_shown);
+	ClassDB::bind_method(D_METHOD("bake_to_animation_player", "player"), &MotionWorkspace::bake_to_animation_player);
+	ClassDB::bind_method(D_METHOD("show_guide"), &MotionWorkspace::show_guide);
 	ClassDB::bind_method(D_METHOD("is_graph_view"), &MotionWorkspace::is_graph_view);
 	ClassDB::bind_method(D_METHOD("get_graph_editor"), &MotionWorkspace::get_graph_editor);
 }
@@ -1923,6 +2153,11 @@ MotionWorkspace::MotionWorkspace() {
 	file_popup->add_item(TTRC("Save Cutscene As..."), FILE_SAVE_AS);
 	file_popup->add_separator();
 	file_popup->add_item(TTRC("Cutscene Settings"), FILE_SETTINGS);
+	file_popup->add_separator();
+	file_popup->add_item(TTRC("Bake to AnimationPlayer"), FILE_BAKE);
+	file_popup->set_item_tooltip(-1, TTRC("An ordinary animation of this cutscene, in the AnimationPlayer selected in the level or in a new one. Cameras cut through their Current, on/off keys become Visible and Process Mode. What an AnimationPlayer can't do (the cutscene's own elements, subtitles, camera blends, most sounds) is left out and listed."));
+	file_popup->add_separator();
+	file_popup->add_item(TTRC("Guide"), FILE_GUIDE);
 	file_popup->connect(SceneStringName(id_pressed), callable_mp(this, &MotionWorkspace::_file_menu_pressed));
 	toolbar->add_child(file_menu);
 	stage_button = make_flat_button(String());
@@ -1950,6 +2185,17 @@ MotionWorkspace::MotionWorkspace() {
 	shot_button->set_toggle_mode(true);
 	shot_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::_shot_toggled));
 	toolbar->add_child(shot_button);
+	pilot_button = make_flat_button(TTRC("Pilot: navigate the view to move the shot's camera at the playhead, as you'd fly the editor's camera. Key keys the camera. Seeking or a cut takes the view to the camera there."));
+	pilot_button->set_text(TTRC("Pilot"));
+	pilot_button->set_toggle_mode(true);
+	pilot_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::set_pilot));
+	toolbar->add_child(pilot_button);
+	monitor_button = make_flat_button(TTRC("Shot Monitor: what the shot's camera at the playhead sees, under the controls, while you work in the view."));
+	monitor_button->set_text(TTRC("Monitor"));
+	monitor_button->set_toggle_mode(true);
+	monitor_button->set_pressed_no_signal(true);
+	monitor_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::set_monitor_visible));
+	toolbar->add_child(monitor_button);
 	toolbar->add_child(memnew(VSeparator));
 	path_button = make_flat_button(TTRC("Motion Path: where the selected controls and nodes go over the cutscene. A dot each frame, a bigger dot on each key, a ring at the playhead."));
 	path_button->set_toggle_mode(true);
@@ -2017,6 +2263,38 @@ MotionWorkspace::MotionWorkspace() {
 	controls->set_v_size_flags(SIZE_EXPAND_FILL);
 	controls->set_stretch_ratio(1.6);
 	add_child(controls);
+
+	monitor_panel = memnew(VBoxContainer);
+	monitor_label = memnew(Label);
+	monitor_label->set_theme_type_variation("HeaderSmall");
+	monitor_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+	monitor_panel->add_child(monitor_label);
+	monitor = memnew(AsosdotCameraView);
+	monitor->set_custom_minimum_size(Size2(0, 150 * EDSCALE));
+	monitor->set_half_resolution(true);
+	monitor_panel->add_child(monitor);
+	monitor_panel->hide();
+	add_child(monitor_panel);
+
+	guide_dialog = memnew(AcceptDialog);
+	guide_dialog->set_title(TTRC("Motion Editor Guide"));
+	{
+		RichTextLabel *guide_text = memnew(RichTextLabel);
+		guide_text->set_use_bbcode(true);
+		guide_text->set_fit_content(false);
+		guide_text->set_custom_minimum_size(Size2(560, 460) * EDSCALE);
+		guide_text->set_text(TTR("[b]1. Start.[/b] Open the level the cutscene plays in, then this tab. Cutscene > New Cutscene.\n\n"
+								 "[b]2. Bind.[/b] Select what moves (a character, a door, a camera) and press Bind. [b]+[/b] adds the cutscene's own camera, point or scene instance.\n\n"
+								 "[b]3. Pose and key.[/b] Move the playhead, move or pose an element, press Key. A character's rig controls are listed under the elements: select one, move its handle, key. Motion Path and Onion Skin show where things go.\n\n"
+								 "[b]4. Change the motion, not a frame.[/b] Shift+drag on the ruler for a time selection. A key inside it changes the motion around the playhead with a falloff. Time Selection: Hold, Rest, Smooth, Thin.\n\n"
+								 "[b]5. Shape the curves.[/b] Graph shows the shown tracks as curves (G grab, S scale, T interpolation, V handles).\n\n"
+								 "[b]6. Shots.[/b] Select a camera element and press the Shots lane's [b]+[/b]: from there on, that camera is on screen. Shot View looks through it. Pilot flies it with the view's navigation; Key keys it. The Monitor shows the shot while you work.\n\n"
+								 "[b]7. Sound, subtitles, events.[/b] Drop audio on the timeline. The Subtitles and Events lanes' [b]+[/b] add lines, method calls and transmissions.\n\n"
+								 "[b]8. Save and play.[/b] Cutscene > Save. From the level's script:\n[code]await MotionPlayer.play_file(\"res://cutscenes/outro.maa\", self).finished[/code]\n\n"
+								 "[b]9. Or bake.[/b] Cutscene > Bake to AnimationPlayer makes an ordinary animation of it in the level."));
+		guide_dialog->add_child(guide_text);
+	}
+	add_child(guide_dialog);
 	path_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_path));
 	onion_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_onion));
 

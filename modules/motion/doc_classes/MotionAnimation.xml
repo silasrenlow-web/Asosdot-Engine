@@ -74,6 +74,14 @@
 				Adds a subtitle line said by [param speaker] (may be empty), shown from [param start] for [param duration] seconds. Returns its index.
 			</description>
 		</method>
+		<method name="bake_animation" qualifiers="const">
+			<return type="Animation" />
+			<param index="0" name="animation_root" type="Node" />
+			<param index="1" name="context" type="Node" />
+			<description>
+				The other way from [method import_animation]: returns an ordinary [Animation] for an [AnimationPlayer] whose root node is [param animation_root]. Elements are found from [param context] as a [MotionPlayer] would find them, and each track gets the path of what its element found. Shots become keys of the cameras' [code]current[/code], on/off switches keys of [code]visible[/code] and [code]process_mode[/code], and sound clips on an [AudioStreamPlayer] or [AudioStreamPlayer3D] element audio keys. Markers are kept. What an [AnimationPlayer] can't do is left out: elements the cutscene makes itself, other sounds and their fades, subtitles and camera blends.
+			</description>
+		</method>
 		<method name="clear_items">
 			<return type="void" />
 			<param index="0" name="list" type="int" enum="MotionAnimation.ListType" />
