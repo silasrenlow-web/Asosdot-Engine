@@ -35,6 +35,12 @@
 class ModifierBoneTarget3D : public SkeletonModifier3D {
 	GDCLASS(ModifierBoneTarget3D, SkeletonModifier3D);
 
+public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
 	String bone_name;
 	int bone = -1;
 

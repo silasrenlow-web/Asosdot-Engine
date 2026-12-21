@@ -7,6 +7,7 @@
 #include "motion_editor_plugin.h"
 
 #include "../motion_animation.h"
+#include "motion_controls.h"
 #include "motion_workspace.h"
 
 #include "core/io/resource_saver.h"
@@ -185,7 +186,17 @@ void MotionEditorPlugin::edit(Object *p_object) {
 }
 
 void MotionEditorPlugin::forward_3d_force_draw_over_viewport(Control *p_overlay) {
-	if (!workspace->is_active() || !workspace->shot_view) {
+	if (!workspace->is_active()) {
+		return;
+	}
+	if (!workspace->shot_view) {
+		// Motion paths and onion skins: in the work view only, the shot shows the cutscene as it plays.
+		for (int i = 0; i < Node3DEditor::VIEWPORTS_COUNT; i++) {
+			Node3DEditorViewport *viewport = Node3DEditor::get_singleton()->get_editor_viewport(i);
+			if (viewport->get_surface() == p_overlay) {
+				workspace->get_controls()->draw_overlay(p_overlay, viewport->get_camera_3d());
+			}
+		}
 		return;
 	}
 	const String text = workspace->get_subtitle_text();

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "scene/3d/node_3d.h"
+#include "core/variant/typed_array.h"
 #include "scene/3d/skeleton_3d.h"
 
 class SkeletonModifier3D : public Node3D {
@@ -85,6 +86,22 @@ public:
 	};
 	static String get_hint_rotation_axis() { return "X,Y,Z,All,Custom"; }
 
+	// Asosdot: rig controls. A modifier tells what it moves and what moves it, so an animator
+	// poses the controls (an IK target, a pole) and not the bones they drive.
+	enum RigRole {
+		RIG_ROLE_TARGET, // Moving the control moves the driven bones (an IK target, a copied bone).
+		RIG_ROLE_POLE, // The control aims the chain's bend (a knee or an elbow).
+		RIG_ROLE_FOLLOW, // This modifier's own node follows the control bone (a ModifierBoneTarget3D).
+	};
+
+	struct RigLink {
+		RigRole role = RIG_ROLE_TARGET;
+		Vector<int> driven; // Bones of the skeleton this modifier sets.
+		NodePath control_node; // From this modifier; empty when the control is a bone.
+		int control_bone = -1; // A bone of the same skeleton.
+		int setting = -1; // The modifier's setting the link belongs to, or -1.
+	};
+
 protected:
 	bool active = true;
 	real_t influence = 1.0;
@@ -99,6 +116,11 @@ protected:
 	virtual void _skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new);
 	virtual void _validate_bone_names();
 	GDVIRTUAL2(_skeleton_changed, Skeleton3D *, Skeleton3D *);
+	GDVIRTUAL0RC(TypedArray<Dictionary>, _get_rig_links);
+
+	// Helpers for get_rig_links().
+	static void _add_rig_link(LocalVector<RigLink> &r_links, RigRole p_role, const Vector<int> &p_driven, const NodePath &p_control_node, int p_control_bone, int p_setting);
+	TypedArray<Dictionary> _get_rig_links_bind() const;
 	GDVIRTUAL0(_validate_bone_names);
 
 	void _notification(int p_what);
@@ -129,6 +151,9 @@ public:
 
 	void process_modification(double p_delta);
 
+	// Asosdot: what this modifier moves and what moves it. Scripts tell it with _get_rig_links().
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const;
+
 	// Utility APIs.
 	static Vector3 get_vector_from_bone_axis(BoneAxis p_axis);
 	static Vector3 get_vector_from_axis(Vector3::Axis p_axis);
@@ -156,3 +181,4 @@ VARIANT_ENUM_CAST(SkeletonModifier3D::BoneAxis);
 VARIANT_ENUM_CAST(SkeletonModifier3D::BoneDirection);
 VARIANT_ENUM_CAST(SkeletonModifier3D::SecondaryDirection);
 VARIANT_ENUM_CAST(SkeletonModifier3D::RotationAxis);
+VARIANT_ENUM_CAST(SkeletonModifier3D::RigRole);

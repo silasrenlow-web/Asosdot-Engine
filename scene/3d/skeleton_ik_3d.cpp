@@ -547,3 +547,20 @@ void SkeletonIK3D::_solve_chain() {
 	}
 	FabrikInverseKinematic::solve(task, override_tip_basis, use_magnet, magnet_position);
 }
+
+void SkeletonIK3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	Skeleton3D *skeleton = get_skeleton();
+	if (!skeleton) {
+		return;
+	}
+	// The chain from the tip up to the root.
+	Vector<int> driven;
+	const int root = skeleton->find_bone(get_root_bone());
+	for (int bone = skeleton->find_bone(get_tip_bone()); bone >= 0; bone = skeleton->get_bone_parent(bone)) {
+		driven.push_back(bone);
+		if (bone == root) {
+			break;
+		}
+	}
+	_add_rig_link(r_links, RIG_ROLE_TARGET, driven, target_node_path_override, -1, -1);
+}

@@ -1272,3 +1272,16 @@ void BlenderConstraint3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(SPACE_LOCAL_WITH_PARENT);
 	BIND_ENUM_CONSTANT(SPACE_LOCAL);
 }
+
+void BlenderConstraint3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	Vector<int> driven;
+	driven.push_back(get_bone());
+	Skeleton3D *skeleton = get_skeleton();
+	Node *target = target_node.is_empty() ? nullptr : get_node_or_null(target_node);
+	if (skeleton && target == skeleton && !target_bone_name.is_empty()) {
+		// A bone of the same armature: the usual Blender rig (a deform bone copying a control).
+		_add_rig_link(r_links, RIG_ROLE_TARGET, driven, NodePath(), skeleton->find_bone(target_bone_name), -1);
+	} else {
+		_add_rig_link(r_links, RIG_ROLE_TARGET, driven, target_node, -1, -1);
+	}
+}

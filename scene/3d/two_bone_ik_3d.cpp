@@ -929,3 +929,15 @@ Vector3 TwoBoneIK3D::get_middle_bone_vector(int p_index) const {
 TwoBoneIK3D::~TwoBoneIK3D() {
 	clear_settings();
 }
+
+void TwoBoneIK3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	for (int i = 0; i < get_setting_count(); i++) {
+		Vector<int> driven;
+		driven.push_back(get_root_bone(i));
+		driven.push_back(get_middle_bone(i));
+		_add_rig_link(r_links, RIG_ROLE_TARGET, driven, get_target_node(i), -1, i);
+		if (!get_pole_node(i).is_empty()) {
+			_add_rig_link(r_links, RIG_ROLE_POLE, driven, get_pole_node(i), -1, i);
+		}
+	}
+}

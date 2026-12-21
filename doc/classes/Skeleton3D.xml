@@ -180,6 +180,14 @@
 				It is useful to set it as a hint for the enum property.
 			</description>
 		</method>
+		<method name="get_modified_bone_global_poses">
+			<return type="Transform3D[]" />
+			<description>
+				Returns the global pose of every bone, relative to the skeleton, as the [SkeletonModifier3D] children (IK, constraints) would leave it now, without waiting for the next frame. The bone poses are put back afterwards, so nothing changes.
+				Useful for tools that need the solved pose at another time of an animation: seek, call this, and seek back.
+				[b]Note:[/b] It runs every modifier once with a delta of [code]0.0[/code], so it costs as much as a frame of them. It must not be called from inside a modifier.
+			</description>
+		</method>
 		<method name="get_parentless_bones" qualifiers="const">
 			<return type="PackedInt32Array" />
 			<description>

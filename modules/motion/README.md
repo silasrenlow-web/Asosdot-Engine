@@ -18,6 +18,20 @@ To key, move or pose something at the playhead and press **Key** (or a key butto
 
 The preview never changes the level. A moved element goes back where it was at each change, and the keys say where it goes. Saving the scene saves it as the level has it, and leaving the tab puts everything back. Each change in the tab is one undo step. Saving the scene also saves the cutscene if it has a file.
 
+## Pose a character
+
+Bind a node with a Skeleton3D in it (an actor) and select it: the **Controls** list under the elements fills with what you pose, and the viewer shows them as handles. You don't need the skeleton's edit mode.
+
+- **Controls** are what drives the rig, found from the skeleton's modifiers. An IK solver's target bone is drawn as a box, its pole as a diamond with a dashed line to the joint it bends, and a target that one bone looks at or copies as three rings. A bone posed by hand (FK) is a ring. Bones a solver drives are not controls. Neither are mechanism bones such as `MCH-`, `ORG-`, `DEF-` or `twist` (on a rigged skeleton). A skeleton without modifiers is posed bone by bone. Left-side controls are blue, right-side red, the middle yellow.
+- **The chips** (Body, Arms, Hands, Legs, Face) narrow the list and the handles to one part of the body, guessed from the bone names. **Filter** finds a control by name. **(whole)** at the top selects the actor itself, to move the whole character.
+- **Selecting a control** in the list or in the viewer selects it in both. The move gizmo sits on it, and the timeline shows only its tracks (**Show All** shows every track).
+- **IK/FK**: an IK control's checkbox switches its chain at the playhead. Turned off, the chain keeps the pose the solver gave it, as keys of its own. Turned on, the control moves to where the hand-posed chain ends. The solver's influence is keyed both ways, so nothing jumps.
+- **Blend shapes** of the actor's meshes are sliders at the end of the list. Dragging one keys it at the playhead, and one drag is one undo step.
+
+**Motion Path** (on the toolbar) draws where the selected controls and nodes go over the whole cutscene: a dot each frame, a bigger dot on each key, a ring at the playhead. It follows edits at once, so a key moved in the timeline moves the path. **Onion Skin** draws the posed character three times before the playhead (orange) and after it (green), four frames apart. Both show in the work view, not in Shot View.
+
+Any SkeletonModifier3D can say what it drives: override `_get_rig_links()` in a script modifier (see the class reference). TwoBoneIK3D, ChainIK3D, the iterate IK solvers, LookAtModifier3D, the bone constraints, BlenderConstraint3D, ModifierBoneTarget3D, AnchoredPoseModifier3D and SkeletonIK3D already do. `Skeleton3D.get_modified_bone_global_poses()` gives the solved pose at once, which is what the path and the onion skin use.
+
 ## Play one
 
 From a level's script, in one line:
@@ -92,3 +106,5 @@ A `.maa` is written in Godot's text resource syntax, with its uid in the header,
 `misc/scripts/test_motion_player.py --engine bin/asosdot.windows.editor.x86_64.console.exe` runs the headless checks of the resource, the file and the player at a fixed 60 fps. It then opens the editor headless to check that a saved `.maa` gets its uid and that the AnimationPlayer button works.
 
 `misc/scripts/test_motion_editor.py --engine bin/asosdot.windows.editor.x86_64.exe` drives the Motion tab in a headless editor. It checks the full-space layout, binding, an own camera with a gizmo, keys and the preview, a shot, a subtitle, a sound, an on/off key, undo, saving the .maa, the level saved unchanged, leaving the tab, and opening the .maa again. Give it the main exe: stopping the console wrapper leaves the editor running.
+
+`misc/scripts/test_motion_rig.py --engine bin/asosdot.windows.editor.x86_64.exe` makes a small rigged arm (a TwoBoneIK3D aimed at a ModifierBoneTarget3D, with a pole) and checks what the modifiers say about the rig. It checks that the solved pose is read without changing anything and that the skeleton keeps updating after. Then, in the tab, it checks the controls found, the motion path (a point each frame, from key to key, the playhead put back), the timeline showing the selected control's tracks, the onion skin's ghosts, and the switch to FK (influence and arm keyed, one undo step).

@@ -36,6 +36,12 @@ class ChainIK3D : public IKModifier3D {
 	GDCLASS(ChainIK3D, IKModifier3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	struct ChainIK3DSetting : public IKModifier3DSetting {
 #ifdef TOOLS_ENABLED
 		// Note:

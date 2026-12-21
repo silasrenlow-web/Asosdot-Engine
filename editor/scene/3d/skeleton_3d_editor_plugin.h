@@ -50,6 +50,16 @@ class Tree;
 class TreeItem;
 class VSeparator;
 
+// Asosdot: another editor (the Motion tab) can show a skeleton as its rig: only its controls are
+// drawn, as shapes of their own, and only they can be picked and moved.
+class SkeletonRigDisplay {
+public:
+	virtual bool rig_display_covers(const Skeleton3D *p_skeleton) const = 0;
+	virtual bool rig_is_control(const Skeleton3D *p_skeleton, int p_bone) const = 0;
+	virtual void rig_draw(EditorNode3DGizmo *p_gizmo, Skeleton3D *p_skeleton) = 0;
+	virtual ~SkeletonRigDisplay() = default;
+};
+
 class BonePropertiesEditor : public VBoxContainer {
 	GDCLASS(BonePropertiesEditor, VBoxContainer);
 
@@ -273,7 +283,11 @@ public:
 
 	Skeleton3D *get_skeleton() const { return skeleton; }
 
-	bool is_edit_mode() const { return edit_mode; }
+	// On while the edit mode button is pressed, and while a rig display poses the skeleton.
+	bool is_edit_mode() const;
+	// A rig display came or went: show the transform gizmo and handles as the mode now is.
+	void refresh_edit_mode();
+	void set_edit_mode(bool p_edit_mode);
 
 	void update_bone_original();
 	Vector3 get_bone_original_position() const { return bone_original_position; }
@@ -324,7 +338,13 @@ class Skeleton3DGizmoPlugin : public EditorNode3DGizmoPlugin {
 	};
 	static SelectionMaterials selection_materials;
 
+	static SkeletonRigDisplay *rig_display;
+
 public:
+	static void set_rig_display(SkeletonRigDisplay *p_display);
+	// The rig display, when it covers this skeleton.
+	static SkeletonRigDisplay *get_rig_display(const Skeleton3D *p_skeleton);
+
 	static Ref<ArrayMesh> get_bones_mesh(Skeleton3D *p_skeleton, int p_selected, bool p_is_selected);
 	static int skeleton_intersect_ray(const Skeleton3D *p_skeleton, Camera3D *p_camera, const Vector2 &p_point);
 

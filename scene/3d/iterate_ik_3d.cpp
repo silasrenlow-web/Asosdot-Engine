@@ -633,3 +633,13 @@ IterateIK3D::~IterateIK3D() {
 	}
 	clear_settings();
 }
+
+void IterateIK3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	for (int i = 0; i < get_setting_count(); i++) {
+		Vector<int> driven;
+		for (int j = 0; j < get_joint_count(i); j++) {
+			driven.push_back(get_joint_bone(i, j));
+		}
+		_add_rig_link(r_links, RIG_ROLE_TARGET, driven, get_target_node(i), -1, i);
+	}
+}

@@ -1031,7 +1031,7 @@ Vector<int> Skeleton3DEditor::_get_affected_bones(bool p_all_bones) const {
 
 // The viewport keeps its own list of selected subgizmos, so it is told every selected bone.
 void Skeleton3DEditor::_sync_viewport_selection() {
-	if (!skeleton || !edit_mode) {
+	if (!skeleton || !is_edit_mode()) {
 		return;
 	}
 	Node3DEditorSelectedItem *se = EditorNode::get_singleton()->get_editor_selection()->get_node_editor_data<Node3DEditorSelectedItem>(skeleton);
@@ -1558,9 +1558,23 @@ void Skeleton3DEditor::_disconnect_from_tree() {
 	}
 }
 
+bool Skeleton3DEditor::is_edit_mode() const {
+	return edit_mode || (skeleton && Skeleton3DGizmoPlugin::get_rig_display(skeleton));
+}
+
+void Skeleton3DEditor::refresh_edit_mode() {
+	_update_gizmo_visible();
+}
+
 void Skeleton3DEditor::edit_mode_toggled(const bool pressed) {
 	edit_mode = pressed;
 	_update_gizmo_visible();
+}
+
+void Skeleton3DEditor::set_edit_mode(bool p_edit_mode) {
+	if (edit_mode_button) {
+		edit_mode_button->set_pressed(p_edit_mode);
+	}
 }
 
 Skeleton3DEditor::Skeleton3DEditor(EditorInspectorPluginSkeleton *e_plugin, Skeleton3D *p_skeleton) :
@@ -1652,7 +1666,7 @@ void Skeleton3DEditor::_draw_gizmo() {
 	skeleton->force_update_all_dirty_bones();
 
 	// Handles.
-	if (edit_mode) {
+	if (is_edit_mode()) {
 		_draw_handles();
 	} else {
 		_hide_handles();
@@ -1664,7 +1678,8 @@ void Skeleton3DEditor::_draw_handles() {
 
 	handles_mesh->clear_surfaces();
 
-	if (bone_count) {
+	// A rig display draws the controls itself.
+	if (bone_count && !Skeleton3DGizmoPlugin::get_rig_display(skeleton)) {
 		handles_mesh_instance->show();
 
 		handles_mesh->surface_begin(Mesh::PRIMITIVE_POINTS);
@@ -1717,7 +1732,7 @@ void Skeleton3DEditor::_subgizmo_selection_change() {
 	}
 
 	// Once validated by subgizmos_intersect_ray, but required if through inspector's bones tree.
-	if (!edit_mode) {
+	if (!is_edit_mode()) {
 		skeleton->clear_subgizmo_selection();
 		return;
 	}
@@ -1797,7 +1812,7 @@ void Skeleton3DEditor::_update_gizmo_visible() {
 	}
 
 	_subgizmo_selection_change();
-	if (edit_mode) {
+	if (is_edit_mode()) {
 		if (selected_bone == -1) {
 			skeleton->set_transform_gizmo_visible(false);
 		} else {
@@ -1818,6 +1833,15 @@ int Skeleton3DEditor::get_selected_bone() const {
 }
 
 Skeleton3DGizmoPlugin::SelectionMaterials Skeleton3DGizmoPlugin::selection_materials;
+SkeletonRigDisplay *Skeleton3DGizmoPlugin::rig_display = nullptr;
+
+void Skeleton3DGizmoPlugin::set_rig_display(SkeletonRigDisplay *p_display) {
+	rig_display = p_display;
+}
+
+SkeletonRigDisplay *Skeleton3DGizmoPlugin::get_rig_display(const Skeleton3D *p_skeleton) {
+	return rig_display && p_skeleton && rig_display->rig_display_covers(p_skeleton) ? rig_display : nullptr;
+}
 
 Skeleton3DGizmoPlugin::Skeleton3DGizmoPlugin() {
 	selection_materials.unselected_mat.instantiate();
@@ -1875,7 +1899,8 @@ int Skeleton3DGizmoPlugin::subgizmos_intersect_ray(const EditorNode3DGizmo *p_gi
 
 	Skeleton3DEditor *se = Skeleton3DEditor::get_singleton();
 
-	if (!se || !se->is_edit_mode()) {
+	// Under a rig display the controls are picked without the skeleton's edit mode.
+	if (!se || (!se->is_edit_mode() && !get_rig_display(skeleton))) {
 		return -1;
 	}
 
@@ -1914,12 +1939,16 @@ Vector<int> Skeleton3DGizmoPlugin::subgizmos_intersect_frustum(const EditorNode3
 	Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(p_gizmo->get_node_3d());
 	ERR_FAIL_NULL_V(skeleton, hits);
 	Skeleton3DEditor *se = Skeleton3DEditor::get_singleton();
-	if (!se || !se->is_edit_mode() || se->get_skeleton() != skeleton) {
+	SkeletonRigDisplay *rig = get_rig_display(skeleton);
+	if (!se || (!se->is_edit_mode() && !rig) || se->get_skeleton() != skeleton) {
 		return hits;
 	}
 
 	const Transform3D gt = skeleton->get_global_transform();
 	for (int i = 0; i < skeleton->get_bone_count(); i++) {
+		if (rig && !rig->rig_is_control(skeleton, i)) {
+			continue;
+		}
 		const Vector3 joint = gt.xform(skeleton->get_bone_global_pose(i).origin);
 		bool inside = true;
 		for (const Plane &plane : p_frustum) {
@@ -1950,17 +1979,23 @@ Vector<int> Skeleton3DGizmoPlugin::subgizmos_intersect_frustum(const EditorNode3
 
 bool Skeleton3DGizmoPlugin::wants_subgizmo_region_select(const EditorNode3DGizmo *p_gizmo) const {
 	Skeleton3DEditor *se = Skeleton3DEditor::get_singleton();
-	return se && se->is_edit_mode() && se->get_skeleton() == p_gizmo->get_node_3d();
+	const Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(p_gizmo->get_node_3d());
+	return se && (se->is_edit_mode() || get_rig_display(skeleton)) && se->get_skeleton() == skeleton;
 }
 
 int Skeleton3DGizmoPlugin::skeleton_intersect_ray(const Skeleton3D *p_skeleton, Camera3D *p_camera, const Vector2 &p_point) {
-	real_t grab_threshold = 8 * EDSCALE;
+	SkeletonRigDisplay *rig = get_rig_display(p_skeleton);
+	// A rig's control shapes are bigger than a joint's dot.
+	real_t grab_threshold = (rig ? 14 : 8) * EDSCALE;
 	Vector3 ray_from = p_camera->get_global_transform().origin;
 	Transform3D gt = p_skeleton->get_global_transform();
 	int closest_idx = -1;
 	real_t closest_dist = 1e10;
 	const int bone_count = p_skeleton->get_bone_count();
 	for (int i = 0; i < bone_count; i++) {
+		if (rig && !rig->rig_is_control(p_skeleton, i)) {
+			continue;
+		}
 		Vector3 joint_pos_3d = gt.xform(p_skeleton->get_bone_global_pose(i).origin);
 		Vector2 joint_pos_2d = p_camera->unproject_position(joint_pos_3d);
 		real_t dist_3d = ray_from.distance_to(joint_pos_3d);
@@ -2098,6 +2133,11 @@ void Skeleton3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	p_gizmo->clear();
 
 	if (!skeleton->get_bone_count()) {
+		return;
+	}
+
+	if (SkeletonRigDisplay *rig = get_rig_display(skeleton)) {
+		rig->rig_draw(p_gizmo, skeleton);
 		return;
 	}
 

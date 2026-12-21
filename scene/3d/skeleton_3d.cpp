@@ -1055,6 +1055,62 @@ void Skeleton3D::force_update_deferred() {
 	_make_dirty();
 }
 
+TypedArray<Transform3D> Skeleton3D::_get_modified_bone_global_poses_bind() {
+	const Vector<Transform3D> poses = get_modified_bone_global_poses();
+	TypedArray<Transform3D> result;
+	result.resize(poses.size());
+	for (int i = 0; i < poses.size(); i++) {
+		result[i] = poses[i];
+	}
+	return result;
+}
+
+Vector<Transform3D> Skeleton3D::get_modified_bone_global_poses() {
+	Vector<Transform3D> result;
+	ERR_FAIL_COND_V_MSG(updating, result, "The skeleton is updating; its modified poses can't be computed now.");
+	force_update_all_dirty_bones();
+	_find_modifiers();
+	result.resize(bones.size());
+	Transform3D *out = result.ptrw();
+	if (modifiers.is_empty()) {
+		for (uint32_t i = 0; i < bones.size(); i++) {
+			out[i] = bones[i].global_pose;
+		}
+		return result;
+	}
+	// As NOTIFICATION_UPDATE_SKELETON does: keep the poses, run the modifiers, read, put back.
+	LocalVector<BonePoseBackup> backup;
+	backup.resize(bones.size());
+	for (uint32_t i = 0; i < bones.size(); i++) {
+		backup[i].save(bones[i]);
+	}
+	LocalVector<bool> dirty_backup;
+	dirty_backup = bone_global_pose_dirty;
+	const double delta_backup = update_delta;
+	// The modifiers mark the bones dirty as they pose them. While updating, that sets the update
+	// flags without queuing an update, and with the flags set no later change would queue one: the
+	// skeleton would never update again. The flags are put back as they were.
+	const uint8_t flags_backup = update_flags;
+	update_delta = 0;
+	updating = true;
+	_process_modifiers();
+	force_update_all_dirty_bones();
+	for (uint32_t i = 0; i < bones.size(); i++) {
+		out[i] = bones[i].global_pose;
+	}
+	for (uint32_t i = 0; i < bones.size(); i++) {
+		backup[i].restore(bones[i]);
+	}
+	bone_global_pose_dirty = dirty_backup;
+	update_delta = delta_backup;
+	update_flags = flags_backup;
+	dirty = false;
+	updating = false;
+	// The modifiers moved their own nodes (a bone target) to the pose read: a real update puts them back.
+	_update_deferred((UpdateFlag)(UPDATE_FLAG_POSE | UPDATE_FLAG_MODIFIER));
+	return result;
+}
+
 void Skeleton3D::force_update_all_dirty_bones() {
 	_force_update_all_dirty_bones();
 }
@@ -1288,6 +1344,7 @@ void Skeleton3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_bone_global_pose", "bone_idx", "pose"), &Skeleton3D::set_bone_global_pose);
 
 	ClassDB::bind_method(D_METHOD("force_update_all_bone_transforms"), &Skeleton3D::force_update_all_bone_transforms);
+	ClassDB::bind_method(D_METHOD("get_modified_bone_global_poses"), &Skeleton3D::_get_modified_bone_global_poses_bind);
 	ClassDB::bind_method(D_METHOD("force_update_bone_child_transform", "bone_idx"), &Skeleton3D::force_update_bone_children_transforms);
 
 	ClassDB::bind_method(D_METHOD("set_motion_scale", "motion_scale"), &Skeleton3D::set_motion_scale);

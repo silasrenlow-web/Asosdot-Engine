@@ -1021,3 +1021,15 @@ void AnchoredPoseModifier3D::_bind_methods() {
 
 AnchoredPoseModifier3D::AnchoredPoseModifier3D() {
 }
+
+void AnchoredPoseModifier3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	Skeleton3D *skeleton = get_skeleton();
+	if (!skeleton) {
+		return;
+	}
+	Vector<int> driven;
+	for (const String &name : get_pose_bones()) {
+		driven.push_back(skeleton->find_bone(name));
+	}
+	_add_rig_link(r_links, RIG_ROLE_TARGET, driven, get_anchor_node(), -1, -1);
+}

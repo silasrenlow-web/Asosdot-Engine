@@ -36,6 +36,12 @@ class BoneConstraint3D : public SkeletonModifier3D {
 	GDCLASS(BoneConstraint3D, SkeletonModifier3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	enum ReferenceType {
 		REFERENCE_TYPE_BONE,
 		REFERENCE_TYPE_NODE,

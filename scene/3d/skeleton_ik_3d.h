@@ -115,6 +115,12 @@ public:
 class SkeletonIK3D : public SkeletonModifier3D {
 	GDCLASS(SkeletonIK3D, SkeletonModifier3D);
 
+public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
 	bool internal_active = false;
 
 	StringName root_bone;

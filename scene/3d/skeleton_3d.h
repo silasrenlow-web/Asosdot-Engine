@@ -298,6 +298,10 @@ public:
 	void force_update_bone_children_transforms(int bone_idx);
 	void _force_update_bone_children_transforms(int bone_idx) const;
 	void force_update_deferred();
+	// Asosdot: every bone's global pose with the modifiers (IK, constraints) applied now, on the
+	// current pose. The bones are left as they were. For motion paths and onion skins.
+	Vector<Transform3D> get_modified_bone_global_poses();
+	TypedArray<Transform3D> _get_modified_bone_global_poses_bind();
 
 	void set_modifier_callback_mode_process(ModifierCallbackModeProcess p_mode);
 	ModifierCallbackModeProcess get_modifier_callback_mode_process() const;

@@ -524,3 +524,14 @@ Vector3 ChainIK3D::get_bone_vector(int p_index, int p_joint) const {
 ChainIK3D::~ChainIK3D() {
 	clear_settings();
 }
+
+void ChainIK3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	// The bones of each chain; a solver with a target node says so too (IterateIK3D).
+	for (int i = 0; i < get_setting_count(); i++) {
+		Vector<int> driven;
+		for (int j = 0; j < get_joint_count(i); j++) {
+			driven.push_back(get_joint_bone(i, j));
+		}
+		_add_rig_link(r_links, RIG_ROLE_TARGET, driven, NodePath(), -1, i);
+	}
+}

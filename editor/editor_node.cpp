@@ -3214,7 +3214,11 @@ void EditorNode::_edit_current(bool p_skip_foreign, bool p_skip_inspector_update
 				if (!ScriptEditor::get_singleton()->is_editor_floating() && ScriptEditor::get_singleton()->is_visible_in_tree()) {
 					skip_main_plugin = stay_in_script_editor_on_node_selected;
 				} else {
-					skip_main_plugin = !editor_main_screen->can_auto_switch_screens();
+					// Asosdot: a screen holding the node's editor (the Motion tab holds the 3D editor) edits
+					// it there, even right of the Script button.
+					EditorPlugin *shown = editor_main_screen->get_selected_plugin();
+					EditorPlugin *handling = editor_data.get_handling_main_editor(current_node);
+					skip_main_plugin = !editor_main_screen->can_auto_switch_screens() && !(shown && handling && shown->hosts_main_screen_of(handling));
 				}
 			}
 		} else {

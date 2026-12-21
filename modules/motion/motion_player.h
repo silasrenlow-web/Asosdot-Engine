@@ -243,6 +243,10 @@ public:
 	void preview_rebuild(double p_time);
 	// Puts the scene back and frees what the cutscene made.
 	void preview_end();
+	// The animated values at another time, for motion paths and onion skins: nothing else moves
+	// (no sounds, shots, subtitles). preview_sample_done() puts the values back at the playhead.
+	void preview_sample(double p_time);
+	void preview_sample_done();
 	int get_current_subtitle() const { return current_subtitle; }
 
 	static MotionPlayer *play_motion(const Ref<MotionAnimation> &p_motion, Node *p_context, const Dictionary &p_bindings = Dictionary());

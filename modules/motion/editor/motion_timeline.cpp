@@ -189,7 +189,7 @@ void MotionTimeline::_build_rows() {
 		}
 		add(ROW_ELEMENT, name, rh, e, name);
 		for (int t = 0; t < track_count; t++) {
-			if (!is_event_track(animation, t) && motion->get_track_element(t) == name) {
+			if (!is_event_track(animation, t) && motion->get_track_element(t) == name && (show_all || workspace->is_track_shown(t))) {
 				add(ROW_TRACK, _track_label(motion, t), rh, t, name);
 			}
 		}

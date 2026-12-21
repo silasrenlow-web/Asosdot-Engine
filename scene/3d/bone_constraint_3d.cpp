@@ -348,3 +348,15 @@ void BoneConstraint3D::_process_constraint_by_node(int p_index, Skeleton3D *p_sk
 BoneConstraint3D::~BoneConstraint3D() {
 	clear_settings();
 }
+
+void BoneConstraint3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	for (int i = 0; i < get_setting_count(); i++) {
+		Vector<int> driven;
+		driven.push_back(get_apply_bone(i));
+		if (get_reference_type(i) == REFERENCE_TYPE_BONE) {
+			_add_rig_link(r_links, RIG_ROLE_TARGET, driven, NodePath(), get_reference_bone(i), i);
+		} else {
+			_add_rig_link(r_links, RIG_ROLE_TARGET, driven, get_reference_node(i), -1, i);
+		}
+	}
+}

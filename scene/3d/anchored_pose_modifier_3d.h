@@ -41,6 +41,12 @@ class AnchoredPoseModifier3D : public SkeletonModifier3D {
 	GDCLASS(AnchoredPoseModifier3D, SkeletonModifier3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	struct PoseEntry {
 		int bone = -1;
 		bool anchored = false; // Follows the anchor (the bone has no parent): `xform` is relative to the anchor.

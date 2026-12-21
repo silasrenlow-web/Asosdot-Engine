@@ -108,3 +108,8 @@ void ModifierBoneTarget3D::_process_modification(double p_delta) {
 
 	set_transform(skeleton->get_bone_global_pose(bone));
 }
+
+void ModifierBoneTarget3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	// This node follows the bone: a solver aimed at it is moved by posing the bone.
+	_add_rig_link(r_links, RIG_ROLE_FOLLOW, Vector<int>(), NodePath(), get_bone(), -1);
+}

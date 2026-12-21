@@ -36,6 +36,12 @@ class TwoBoneIK3D : public IKModifier3D {
 	GDCLASS(TwoBoneIK3D, IKModifier3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	struct TwoBoneIK3DSetting : public IKModifier3DSetting {
 		bool joints_dirty = false;
 

@@ -16,6 +16,7 @@ class ConfirmationDialog;
 class EditorFileDialog;
 class Label;
 class MenuButton;
+class MotionControls;
 class MotionItemEdit;
 class MotionPlayer;
 class MotionTimeline;
@@ -33,6 +34,7 @@ class MotionWorkspace : public VBoxContainer, public AnimationKeyingTarget {
 	GDCLASS(MotionWorkspace, VBoxContainer);
 
 	friend class MotionEditorPlugin;
+	friend class MotionControls;
 
 public:
 	enum FileMenu {
@@ -61,6 +63,8 @@ private:
 	int version = 0;
 	int saved_version = 0;
 	bool dirty = false;
+	// Counts every change, undo included: what was worked out from the cutscene is stale.
+	uint64_t change_count = 0;
 	double playhead = 0.0;
 	bool rebuild_queued = false;
 	bool list_queued = false;
@@ -81,6 +85,8 @@ private:
 	Button *key_button = nullptr;
 	Button *shot_button = nullptr;
 	Label *timecode = nullptr;
+	Button *path_button = nullptr;
+	Button *onion_button = nullptr;
 
 	// Elements.
 	Label *title = nullptr;
@@ -90,6 +96,7 @@ private:
 	Button *settings_button = nullptr;
 	Button *remove_button = nullptr;
 	Label *hint = nullptr;
+	MotionControls *controls = nullptr;
 	uint32_t listed_hash = 0;
 	bool updating_list = false;
 
@@ -207,6 +214,10 @@ public:
 	bool is_playing() const;
 
 	bool is_element_shown(const StringName &p_element) const;
+	// The timeline shows only the tracks of the selected rig controls, when some are selected.
+	bool is_track_shown(int p_track) const;
+	void key_bones(Skeleton3D *p_skeleton, const PackedInt32Array &p_bones);
+	MotionControls *get_controls() const { return controls; }
 	Node *get_element_node(const StringName &p_element) const;
 	Ref<Texture2D> get_element_icon(int p_element) const;
 

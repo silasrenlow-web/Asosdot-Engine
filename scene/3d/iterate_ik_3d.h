@@ -37,6 +37,12 @@ class IterateIK3D : public ChainIK3D {
 	GDCLASS(IterateIK3D, ChainIK3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	struct IterateIK3DJointSetting {
 		// To limit rotation.
 		RotationAxis rotation_axis = ROTATION_AXIS_ALL;

@@ -12,6 +12,12 @@
 		<link title="Design of the Skeleton Modifier 3D">https://godotengine.org/article/design-of-the-skeleton-modifier-3d/</link>
 	</tutorials>
 	<methods>
+		<method name="_get_rig_links" qualifiers="virtual const">
+			<return type="Dictionary[]" />
+			<description>
+				Override this virtual method to say which bones this modifier drives and what drives them, so the Motion tab can offer the right controls for posing the rig. Return the same as [method get_rig_links].
+			</description>
+		</method>
 		<method name="_process_modification" qualifiers="virtual" deprecated="Use [method _process_modification_with_delta] instead.">
 			<return type="void" />
 			<description>
@@ -43,6 +49,18 @@
 				Called when bone names and indices need to be validated, such as when entering the scene tree or changing skeleton.
 			</description>
 		</method>
+		<method name="get_rig_links" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				Returns how this modifier fits in a rig: one [Dictionary] per link, with these keys:
+				- [code]role[/code]: a [enum RigRole].
+				- [code]driven[/code]: a [PackedInt32Array] of the bones the modifier poses (an IK chain, a constrained bone).
+				- [code]control_node[/code]: a [NodePath], relative to this modifier, of the node that drives them (an IK target, a pole), or empty.
+				- [code]control_bone[/code]: the bone of the same skeleton that drives them, or [code]-1[/code].
+				- [code]setting[/code]: the index of the setting of the modifier the link belongs to, for modifiers with several.
+				The built-in IK solvers, constraints, look-at and bone target modifiers return their links. A script modifier returns them from [method _get_rig_links].
+			</description>
+		</method>
 		<method name="get_skeleton" qualifiers="const">
 			<return type="Skeleton3D" />
 			<description>
@@ -68,6 +86,15 @@
 		</signal>
 	</signals>
 	<constants>
+		<constant name="RIG_ROLE_TARGET" value="0" enum="RigRole">
+			The control is what the driven bones reach for or copy: the target of an IK chain, of a look-at or of a constraint.
+		</constant>
+		<constant name="RIG_ROLE_POLE" value="1" enum="RigRole">
+			The control aims the bend of the driven chain, like an elbow or a knee pole.
+		</constant>
+		<constant name="RIG_ROLE_FOLLOW" value="2" enum="RigRole">
+			This modifier's node follows [code]control_bone[/code]: posing that bone moves it. [ModifierBoneTarget3D] returns this.
+		</constant>
 		<constant name="BONE_AXIS_PLUS_X" value="0" enum="BoneAxis">
 			Enumerated value for the +X axis.
 		</constant>

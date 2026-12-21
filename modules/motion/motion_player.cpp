@@ -1134,6 +1134,16 @@ void MotionPlayer::seek(double p_time) {
 	_update_lanes(false);
 }
 
+void MotionPlayer::preview_sample(double p_time) {
+	ERR_FAIL_COND(!editor_preview || state == STATE_STOPPED || !mixer);
+	mixer->seek(CLAMP(p_time, 0.0, get_length()), true, true);
+}
+
+void MotionPlayer::preview_sample_done() {
+	ERR_FAIL_COND(!editor_preview || state == STATE_STOPPED || !mixer);
+	mixer->seek(time, true, true);
+}
+
 void MotionPlayer::skip() {
 	if (state != STATE_PLAYING && state != STATE_PAUSED) {
 		return;

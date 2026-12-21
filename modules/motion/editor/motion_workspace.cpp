@@ -7,6 +7,7 @@
 #include "motion_workspace.h"
 
 #include "../motion_player.h"
+#include "motion_controls.h"
 #include "motion_item_edit.h"
 #include "motion_timeline.h"
 
@@ -135,6 +136,7 @@ void MotionWorkspace::scene_saved() {
 }
 
 void MotionWorkspace::preview_changed() {
+	change_count++;
 	MotionPlayer *preview = _get_preview();
 	if (preview) {
 		preview->preview_rebuild(playhead);
@@ -207,6 +209,7 @@ void MotionWorkspace::_apply_snapshot(const Ref<MotionAnimation> &p_target, cons
 }
 
 void MotionWorkspace::_changed() {
+	change_count++;
 	_update_title();
 	timeline->update_rows();
 	if (item_edit->get_mode() != MotionItemEdit::MODE_NONE) {
@@ -229,6 +232,8 @@ void MotionWorkspace::_set_motion(const Ref<MotionAnimation> &p_motion) {
 		cancel_edit();
 	}
 	motion = p_motion;
+	change_count++;
+	controls->set_actor(StringName());
 	version = 0;
 	saved_version = 0;
 	dirty = false;
@@ -516,11 +521,23 @@ void MotionWorkspace::_element_selected() {
 	updating_list = true;
 	selection->clear();
 	Node *last = nullptr;
+	StringName actor;
 	for (TreeItem *item = element_tree->get_root() ? element_tree->get_root()->get_first_child() : nullptr; item; item = item->get_next()) {
 		if (!item->is_selected(0)) {
 			continue;
 		}
-		Node *node = get_element_node(item->get_metadata(0));
+		const StringName name = item->get_metadata(0);
+		Node *node = get_element_node(name);
+		const int index = motion->find_element(name);
+		if (node && index >= 0 && int(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, index, "kind")) == MotionAnimation::KIND_ACTOR) {
+			// A character is posed through its rig: its skeleton is what the viewer edits.
+			// "(whole)" in the Controls list selects the actor itself.
+			actor = String(actor).is_empty() ? name : actor;
+			controls->set_actor(name);
+			if (Skeleton3D *skeleton = controls->get_skeleton()) {
+				node = skeleton;
+			}
+		}
 		if (node) {
 			selection->add_node(node);
 			last = node;
@@ -592,7 +609,30 @@ void MotionWorkspace::_editor_selection_changed() {
 		}
 	}
 	updating_list = false;
+	// Clicking a character in the viewer poses it.
+	for (Node *n : selected) {
+		const StringName actor = controls->find_actor_of(n);
+		if (!String(actor).is_empty()) {
+			controls->set_actor(actor);
+			break;
+		}
+	}
 	timeline->update_rows();
+}
+
+bool MotionWorkspace::is_track_shown(int p_track) const {
+	if (motion.is_null() || String(controls->get_actor()).is_empty() || motion->get_track_element(p_track) != controls->get_actor() || !controls->has_selected_controls()) {
+		return true;
+	}
+	return controls->is_track_of_selected(motion->get_animation()->track_get_path(p_track));
+}
+
+void MotionWorkspace::key_bones(Skeleton3D *p_skeleton, const PackedInt32Array &p_bones) {
+	Vector<int> bones;
+	for (int bone : p_bones) {
+		bones.push_back(bone);
+	}
+	keying_insert_bones(p_skeleton, bones, true, true, false, false);
 }
 
 int MotionWorkspace::_add_element_for(Node *p_node) {
@@ -1387,6 +1427,7 @@ void MotionWorkspace::set_active(bool p_active) {
 	if (active) {
 		_apply_full_space(true);
 		AnimationPlayerEditor::set_keying_target(this);
+		controls->set_active(true);
 		shot_view_was_on = Node3DEditor::get_singleton() && Node3DEditor::get_singleton()->get_editor_viewport(0)->is_cinematic_preview();
 		_apply_shot_view();
 		_update_title();
@@ -1395,6 +1436,7 @@ void MotionWorkspace::set_active(bool p_active) {
 		_queue_rebuild();
 	} else {
 		_apply_full_space(false);
+		controls->set_active(false);
 		if (AnimationPlayerEditor::get_keying_target() == this) {
 			AnimationPlayerEditor::set_keying_target(nullptr);
 		}
@@ -1411,6 +1453,8 @@ void MotionWorkspace::set_active(bool p_active) {
 Dictionary MotionWorkspace::get_layout() const {
 	Dictionary layout;
 	layout["shot_view"] = shot_view;
+	layout["motion_path"] = controls->is_showing_path();
+	layout["onion_skin"] = controls->is_showing_onion();
 	layout["timeline"] = timeline->get_layout();
 	if (motion.is_valid() && !motion->get_path().is_empty() && !motion->get_path().contains("::")) {
 		layout["open"] = motion->get_path();
@@ -1421,6 +1465,10 @@ Dictionary MotionWorkspace::get_layout() const {
 void MotionWorkspace::set_layout(const Dictionary &p_layout) {
 	shot_view = p_layout.get("shot_view", false);
 	shot_button->set_pressed_no_signal(shot_view);
+	controls->set_show_path(p_layout.get("motion_path", true));
+	controls->set_show_onion(p_layout.get("onion_skin", false));
+	path_button->set_pressed_no_signal(controls->is_showing_path());
+	onion_button->set_pressed_no_signal(controls->is_showing_onion());
 	timeline->set_layout(p_layout.get("timeline", Dictionary()));
 	show_all_button->set_pressed_no_signal(timeline->is_showing_all());
 	const String open = p_layout.get("open", String());
@@ -1448,6 +1496,8 @@ void MotionWorkspace::_notification(int p_what) {
 			play_button->set_button_icon(get_editor_theme_icon(SNAME("MainPlay")));
 			key_button->set_button_icon(get_editor_theme_icon(SNAME("Key")));
 			shot_button->set_button_icon(get_editor_theme_icon(SNAME("Camera3D")));
+			path_button->set_button_icon(get_editor_theme_icon(SNAME("Path3D")));
+			onion_button->set_button_icon(get_editor_theme_icon(SNAME("Onion")));
 			file_menu->set_button_icon(get_editor_theme_icon(SNAME("MotionAnimation")));
 			bind_button->set_button_icon(get_editor_theme_icon(SNAME("Instance")));
 			add_menu->set_button_icon(get_editor_theme_icon(SNAME("Add")));
@@ -1489,6 +1539,7 @@ void MotionWorkspace::_notification(int p_what) {
 			} else {
 				_update_list();
 			}
+			controls->update();
 			// Subtitles show over the shot view.
 			static int shown_subtitle = -2;
 			const int subtitle = preview ? preview->get_current_subtitle() : -1;
@@ -1525,6 +1576,9 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_element_node", "element"), &MotionWorkspace::get_element_node);
 	ClassDB::bind_method(D_METHOD("get_toolbar"), &MotionWorkspace::get_toolbar);
 	ClassDB::bind_method(D_METHOD("get_timeline_panel"), &MotionWorkspace::get_timeline_panel);
+	ClassDB::bind_method(D_METHOD("get_controls"), &MotionWorkspace::get_controls);
+	ClassDB::bind_method(D_METHOD("key_bones", "skeleton", "bones"), &MotionWorkspace::key_bones);
+	ClassDB::bind_method(D_METHOD("is_track_shown", "track"), &MotionWorkspace::is_track_shown);
 }
 
 static Button *make_flat_button(const String &p_tooltip) {
@@ -1583,6 +1637,14 @@ MotionWorkspace::MotionWorkspace() {
 	shot_button->set_toggle_mode(true);
 	shot_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::_shot_toggled));
 	toolbar->add_child(shot_button);
+	toolbar->add_child(memnew(VSeparator));
+	path_button = make_flat_button(TTRC("Motion Path: where the selected controls and nodes go over the cutscene. A dot each frame, a bigger dot on each key, a ring at the playhead."));
+	path_button->set_toggle_mode(true);
+	path_button->set_pressed_no_signal(true);
+	toolbar->add_child(path_button);
+	onion_button = make_flat_button(TTRC("Onion Skin: the posed character a few frames before (orange) and after (green) the playhead."));
+	onion_button->set_toggle_mode(true);
+	toolbar->add_child(onion_button);
 	toolbar->hide();
 
 	// Elements.
@@ -1622,6 +1684,8 @@ MotionWorkspace::MotionWorkspace() {
 	element_tree->set_hide_root(true);
 	element_tree->set_select_mode(Tree::SELECT_MULTI);
 	element_tree->set_v_size_flags(SIZE_EXPAND_FILL);
+	// A few elements; the character's controls get the room.
+	element_tree->set_stretch_ratio(0.5);
 	element_tree->set_theme_type_variation("TreeSecondary");
 	element_tree->connect("multi_selected", callable_mp(this, &MotionWorkspace::_element_selected).unbind(3));
 	element_tree->connect("item_edited", callable_mp(this, &MotionWorkspace::_element_edited));
@@ -1634,6 +1698,14 @@ MotionWorkspace::MotionWorkspace() {
 	hint->set_custom_minimum_size(Size2(100 * EDSCALE, 0));
 	hint->set_theme_type_variation("EditorHelpBitContent");
 	add_child(hint);
+
+	controls = memnew(MotionControls);
+	controls->set_workspace(this);
+	controls->set_v_size_flags(SIZE_EXPAND_FILL);
+	controls->set_stretch_ratio(1.6);
+	add_child(controls);
+	path_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_path));
+	onion_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_onion));
 
 	// The timeline.
 	timeline_panel = memnew(VBoxContainer);

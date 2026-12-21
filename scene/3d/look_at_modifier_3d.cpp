@@ -796,3 +796,9 @@ void LookAtModifier3D::init_transition() {
 	from_q = prev_q;
 	remaining = 1.0;
 }
+
+void LookAtModifier3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	Vector<int> driven;
+	driven.push_back(get_bone());
+	_add_rig_link(r_links, RIG_ROLE_TARGET, driven, get_target_node(), -1, -1);
+}

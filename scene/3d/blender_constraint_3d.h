@@ -18,6 +18,12 @@ class BlenderConstraint3D : public SkeletonModifier3D {
 	GDCLASS(BlenderConstraint3D, SkeletonModifier3D);
 
 public:
+	// Asosdot: what this modifier moves and what moves it (rig controls).
+	virtual void get_rig_links(LocalVector<RigLink> &r_links) const override;
+
+private:
+
+public:
 	enum ConstraintType {
 		TYPE_COPY_LOCATION,
 		TYPE_COPY_ROTATION,

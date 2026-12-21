@@ -176,6 +176,12 @@ void SkeletonModifier3D::_bind_methods() {
 	GDVIRTUAL_BIND(_skeleton_changed, "old_skeleton", "new_skeleton");
 	GDVIRTUAL_BIND(_validate_bone_names);
 
+	ClassDB::bind_method(D_METHOD("get_rig_links"), &SkeletonModifier3D::_get_rig_links_bind);
+	GDVIRTUAL_BIND(_get_rig_links);
+	BIND_ENUM_CONSTANT(RIG_ROLE_TARGET);
+	BIND_ENUM_CONSTANT(RIG_ROLE_POLE);
+	BIND_ENUM_CONSTANT(RIG_ROLE_FOLLOW);
+
 	BIND_ENUM_CONSTANT(BONE_AXIS_PLUS_X);
 	BIND_ENUM_CONSTANT(BONE_AXIS_MINUS_X);
 	BIND_ENUM_CONSTANT(BONE_AXIS_PLUS_Y);
@@ -395,6 +401,59 @@ Vector3 SkeletonModifier3D::get_projected_normal(const Vector3 &p_a, const Vecto
 	const real_t t = w.dot(dir) / denom;
 	const Vector3 h = p_a + dir * t;
 	return (p_point - h).normalized();
+}
+
+void SkeletonModifier3D::_add_rig_link(LocalVector<RigLink> &r_links, RigRole p_role, const Vector<int> &p_driven, const NodePath &p_control_node, int p_control_bone, int p_setting) {
+	if (p_control_node.is_empty() && p_control_bone < 0 && p_driven.is_empty()) {
+		return;
+	}
+	RigLink link;
+	link.role = p_role;
+	for (int bone : p_driven) {
+		if (bone >= 0 && !link.driven.has(bone)) {
+			link.driven.push_back(bone);
+		}
+	}
+	link.control_node = p_control_node;
+	link.control_bone = p_control_bone;
+	link.setting = p_setting;
+	r_links.push_back(link);
+}
+
+void SkeletonModifier3D::get_rig_links(LocalVector<RigLink> &r_links) const {
+	TypedArray<Dictionary> links;
+	if (!GDVIRTUAL_CALL(_get_rig_links, links)) {
+		return;
+	}
+	for (const Variant &entry : links) {
+		const Dictionary d = entry;
+		Vector<int> driven;
+		const PackedInt32Array bones = d.get("driven", PackedInt32Array());
+		for (int bone : bones) {
+			driven.push_back(bone);
+		}
+		_add_rig_link(r_links, RigRole(int(d.get("role", RIG_ROLE_TARGET))), driven, d.get("control_node", NodePath()), d.get("control_bone", -1), d.get("setting", -1));
+	}
+}
+
+TypedArray<Dictionary> SkeletonModifier3D::_get_rig_links_bind() const {
+	LocalVector<RigLink> links;
+	get_rig_links(links);
+	TypedArray<Dictionary> result;
+	for (const RigLink &link : links) {
+		Dictionary d;
+		d["role"] = link.role;
+		PackedInt32Array driven;
+		for (int bone : link.driven) {
+			driven.push_back(bone);
+		}
+		d["driven"] = driven;
+		d["control_node"] = link.control_node;
+		d["control_bone"] = link.control_bone;
+		d["setting"] = link.setting;
+		result.push_back(d);
+	}
+	return result;
 }
 
 SkeletonModifier3D::SkeletonModifier3D() {
