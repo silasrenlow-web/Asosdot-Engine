@@ -462,6 +462,108 @@ bool MotionFalloff::smooth(const Ref<Animation> &p_animation, int p_track, const
 	return true;
 }
 
+bool MotionFalloff::is_motion_track(const Ref<Animation> &p_animation, int p_track) {
+	if (p_animation.is_null() || p_track < 0 || p_track >= p_animation->get_track_count()) {
+		return false;
+	}
+	switch (p_animation->track_get_type(p_track)) {
+		case Animation::TYPE_POSITION_3D:
+		case Animation::TYPE_ROTATION_3D:
+		case Animation::TYPE_SCALE_3D:
+		case Animation::TYPE_BLEND_SHAPE:
+			return true;
+		case Animation::TYPE_VALUE: {
+			if (p_animation->value_track_get_update_mode(p_track) != Animation::UPDATE_CONTINUOUS || p_animation->track_get_key_count(p_track) == 0) {
+				return false;
+			}
+			const Variant value = p_animation->track_get_key_value(p_track, 0);
+			real_t numbers[4];
+			return to_numbers(value, numbers) > 0;
+		}
+		default:
+			return false;
+	}
+}
+
+int MotionFalloff::auto_smooth(const Ref<Animation> &p_animation, int p_track, double p_frame, bool *r_changed) {
+	if (r_changed) {
+		*r_changed = false;
+	}
+	if (!is_motion_track(p_animation, p_track) || p_frame <= TIME_EPSILON) {
+		return -1;
+	}
+	bool changed = false;
+	if (p_animation->track_get_interpolation_type(p_track) != Animation::INTERPOLATION_CUBIC) {
+		p_animation->track_set_interpolation_type(p_track, Animation::INTERPOLATION_CUBIC);
+		changed = true;
+	}
+	// The stops: keys in a row that hold one value, more than two frames from the first to the
+	// last. A stop smoothed before already has its keys a frame inside each end, and is left as it
+	// is: smoothing again only reaches what is new.
+	struct Stop {
+		double from = 0.0;
+		double to = 0.0;
+		Variant value;
+	};
+	LocalVector<Stop> stops;
+	const int count = p_animation->track_get_key_count(p_track);
+	int first = 0;
+	for (int key = 1; key <= count; key++) {
+		if (key < count && is_close(p_animation->track_get_key_value(p_track, key), p_animation->track_get_key_value(p_track, first))) {
+			continue;
+		}
+		const int last = key - 1;
+		const double from = p_animation->track_get_key_time(p_track, first);
+		const double to = p_animation->track_get_key_time(p_track, last);
+		if (last > first && to - from > p_frame * 2.5) {
+			const bool done = p_animation->track_find_key(p_track, from + p_frame, Animation::FIND_MODE_APPROX) >= 0 && p_animation->track_find_key(p_track, to - p_frame, Animation::FIND_MODE_APPROX) >= 0;
+			if (!done) {
+				stops.push_back({ from, to, p_animation->track_get_key_value(p_track, first) });
+			}
+		}
+		first = key;
+	}
+	for (const Stop &s : stops) {
+		if (p_animation->track_find_key(p_track, s.from + p_frame, Animation::FIND_MODE_APPROX) < 0) {
+			p_animation->track_insert_key(p_track, s.from + p_frame, s.value);
+		}
+		if (p_animation->track_find_key(p_track, s.to - p_frame, Animation::FIND_MODE_APPROX) < 0) {
+			p_animation->track_insert_key(p_track, s.to - p_frame, s.value);
+		}
+	}
+	if (r_changed) {
+		*r_changed = changed || !stops.is_empty();
+	}
+	return stops.size();
+}
+
+void MotionFalloff::stop(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame, const Variant &p_target) {
+	ERR_FAIL_COND(p_animation.is_null() || p_track < 0 || p_track >= p_animation->get_track_count() || !p_selection.active);
+	if (p_animation->track_get_key_count(p_track) == 0 || p_target.get_type() == Variant::NIL) {
+		return;
+	}
+	// The eases: the motion blends into the held value and back out of it, smoothly, so it comes
+	// to rest and sets off again without a jolt.
+	MotionTimeSelection eased = p_selection;
+	eased.shape = MotionTimeSelection::SHAPE_SMOOTH;
+	blend_to(p_animation, p_track, eased, p_frame, p_target);
+	const double hold_in = clamp_time(p_animation, p_selection.times[MotionTimeSelection::HOLD_IN]);
+	const double hold_out = clamp_time(p_animation, p_selection.times[MotionTimeSelection::HOLD_OUT]);
+	for (int key = p_animation->track_get_key_count(p_track) - 1; key >= 0; key--) {
+		const double time = p_animation->track_get_key_time(p_track, key);
+		if (time > hold_in + TIME_EPSILON && time < hold_out - TIME_EPSILON) {
+			p_animation->track_remove_key(p_track, key);
+		}
+	}
+	set_key(p_animation, p_track, hold_in, p_target);
+	set_key(p_animation, p_track, hold_out, p_target);
+	if (hold_out - hold_in > p_frame * 2.5) {
+		// A frame inside each end too: a cubic track then stays still all through the stop.
+		set_key(p_animation, p_track, hold_in + p_frame, p_target);
+		set_key(p_animation, p_track, hold_out - p_frame, p_target);
+	}
+}
+
 int MotionFalloff::thin(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection) {
 	ERR_FAIL_COND_V(p_animation.is_null() || p_track < 0 || p_track >= p_animation->get_track_count(), 0);
 	LocalVector<double> times;

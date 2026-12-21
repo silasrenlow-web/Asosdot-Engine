@@ -7,7 +7,10 @@ ramps 1-2 and 3-4): the raise counts fully in the hold, half in the middle of th
 all outside, the fade's extra keys are thinned, and it is one undo step. A node keyed for the
 first time inside a selection keeps where the level has it outside. Hold, Rest, Smooth and Thin
 are checked on the values they leave: Smooth rounds a spike off (more each time) and, in a
-selection, rounds only the corner inside it."""
+selection, rounds only the corner inside it. Auto Smooth makes the tracks curves through the same
+keys, keeps a stop still and makes new tracks curves too, and pressed again leaves what it smoothed
+as it is, reaching only a new stop; Stop holds the pose across the hold,
+eases in and out, leaves the outside alone and, without a selection, makes a half-second one."""
 
 from __future__ import annotations
 
@@ -199,6 +202,90 @@ func _run() -> void:
 	animation = motion.get_animation()
 	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
 	check("Thin leaves a straight line's two ends, same values", animation.track_get_key_count(track) == 2 and near(animation.position_track_interpolate(track, 1.3).x, 1.3), animation.track_get_key_count(track))
+
+	# Auto Smooth: curves between the keys, the keys where they were, stops still.
+	ws.clear_time_selection()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	while animation.track_get_key_count(track) > 0:
+		animation.track_remove_key(track, 0)
+	var smooth_keys := {0.0: 0.0, 1.0: 1.0, 2.5: 1.0, 3.5: 3.0, 4.0: 2.0}
+	for t in smooth_keys:
+		animation.position_track_insert_key(track, t, Vector3(smooth_keys[t], 0, 0))
+	var version_before_smooth := history.get_version()
+	ws.auto_smooth()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	check("Auto Smooth makes the track a curve, one undo step", animation.track_get_interpolation_type(track) == Animation.INTERPOLATION_CUBIC and history.get_version() == version_before_smooth + 1, animation.track_get_interpolation_type(track))
+	var exact := true
+	for t in smooth_keys:
+		exact = exact and near(animation.position_track_interpolate(track, t).x, smooth_keys[t])
+	check("the keys stay where they were", exact)
+	var wobble := 0.0
+	for i in range(30, 76):
+		wobble = maxf(wobble, absf(animation.position_track_interpolate(track, i / 30.0).x - 1.0))
+	check("a stop stays still, no wobble", wobble < 0.005, wobble)
+	# Smoothing again leaves what was smoothed as it is, and reaches only what is new.
+	var keys_once := animation.track_get_key_count(track)
+	var samples_once := []
+	for i in 121:
+		samples_once.append(animation.position_track_interpolate(track, i / 30.0).x)
+	var version_once := history.get_version()
+	ws.auto_smooth()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	var same := animation.track_get_key_count(track) == keys_once
+	for i in 121:
+		same = same and is_equal_approx(animation.position_track_interpolate(track, i / 30.0).x, samples_once[i])
+	check("Auto Smooth again changes nothing already smoothed (no undo step either)", same and history.get_version() == version_once, [animation.track_get_key_count(track), keys_once])
+	# A new stop keyed after: 3 at 3.0 s, before the 3 at 3.5 s.
+	animation.position_track_insert_key(track, 3.0, Vector3(3, 0, 0))
+	ws.auto_smooth()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	var old_stop_kept := true
+	for i in range(30, 76):
+		old_stop_kept = old_stop_kept and is_equal_approx(animation.position_track_interpolate(track, i / 30.0).x, samples_once[i])
+	var new_still := 0.0
+	for i in range(90, 106):
+		new_still = maxf(new_still, absf(animation.position_track_interpolate(track, i / 30.0).x - 3.0))
+	check("then only the new stop gets its keys, the old one is untouched", animation.track_get_key_count(track) == keys_once + 3 and old_stop_kept and new_still < 0.005, [animation.track_get_key_count(track), keys_once, new_still])
+	await at(1.0)
+	ws.key_element(&"Prop")
+	animation = motion.get_animation()
+	var prop_track := animation.find_track(NodePath("Prop"), Animation.TYPE_POSITION_3D)
+	check("a new track after Auto Smooth moves smoothly too", prop_track >= 0 and animation.track_get_interpolation_type(prop_track) == Animation.INTERPOLATION_CUBIC, prop_track)
+
+	# Stop: still across the hold, easing in and out through the ramps.
+	while animation.track_get_key_count(track) > 0:
+		animation.track_remove_key(track, 0)
+	animation.position_track_insert_key(track, 0.0, Vector3.ZERO)
+	animation.position_track_insert_key(track, 4.0, Vector3(4, 0, 0))
+	# A straight line, to see what is left of it (Auto Smooth made it a curve).
+	animation.track_set_interpolation_type(track, Animation.INTERPOLATION_LINEAR)
+	ws.set_time_selection(1.0, 1.5, 2.5, 3.0)
+	await at(2.0)
+	var version_before_stop := history.get_version()
+	ws.stop_motion()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	var stopped := true
+	for t in [1.5, 1.8, 2.0, 2.3, 2.5]:
+		stopped = stopped and absf(animation.position_track_interpolate(track, t).x - 2.0) < 0.005
+	check("Stop holds the pose at the playhead across the hold, one undo step", stopped and history.get_version() == version_before_stop + 1, [animation.position_track_interpolate(track, 1.8), animation.position_track_interpolate(track, 2.3)])
+	check("the motion outside the stop is as it was", near(animation.position_track_interpolate(track, 0.5).x, 0.5) and near(animation.position_track_interpolate(track, 1.0).x, 1.0) and near(animation.position_track_interpolate(track, 3.0).x, 3.0) and near(animation.position_track_interpolate(track, 3.5).x, 3.5), [animation.position_track_interpolate(track, 1.0), animation.position_track_interpolate(track, 3.0)])
+	var into := absf(animation.position_track_interpolate(track, 1.5 - 1.0 / 30.0).x - 2.0)
+	var out_of := absf(animation.position_track_interpolate(track, 2.5 + 1.0 / 30.0).x - 2.0)
+	check("it eases into the stop and out of it (slow by the hold's ends)", into < 0.02 and out_of < 0.02, [into, out_of])
+	ws.clear_time_selection()
+	await at(0.5)
+	ws.stop_motion()
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	var made: PackedFloat64Array = ws.get_time_selection_times()
+	var still := absf(animation.position_track_interpolate(track, 0.5).x - animation.position_track_interpolate(track, 1.0).x) < 0.005
+	check("Stop without a time selection: a half-second stop from the playhead", made.size() == 4 and is_equal_approx(made[1], 0.5) and is_equal_approx(made[2], 1.0) and still, made)
+	ws.clear_time_selection()
 
 	EditorInterface.set_main_screen_editor("3D")
 	await frames(3)

@@ -10,7 +10,7 @@ motion path is sampled and while another bone is keyed, and a seek drops it. Wit
 bone or node moved by an undoable action is keyed at the playhead and kept through seeks, Tim rides
 along with the helicopter, and one undo takes the key away without keying it again. The motion
 path fills in over a few frames to a point each frame. Shift+K toggles Auto Key, [ and ] make a
-time selection at the playhead, Alt+[ clears it and Alt+S smooths. A box dragged on empty timeline
+time selection at the playhead, Alt+[ clears it, Alt+S smooths and Alt+H stops. A box dragged on empty timeline
 space selects the keys in it and a click there selects none. Going to another element clears the
 time selection; adding one, clicking off or coming back keeps it."""
 
@@ -311,6 +311,14 @@ func _run() -> void:
 	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
 	var peak := animation.position_track_interpolate(heli_track, 1.0).y
 	check("Alt+S smooths the selected element's motion", peak < 1.9 and peak > 1.0, peak)
+	ws.clear_time_selection()
+	await at(0.5)
+	await press(KEY_H, false, true)
+	animation = motion.get_animation()
+	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
+	var stop_from := animation.position_track_interpolate(heli_track, 0.5)
+	check("Alt+H stops the selected element for half a second from the playhead", ws.get_time_selection_times().size() == 4 and animation.position_track_interpolate(heli_track, 1.0).is_equal_approx(stop_from) and animation.position_track_interpolate(heli_track, 0.75).is_equal_approx(stop_from), [stop_from, animation.position_track_interpolate(heli_track, 1.0)])
+	ws.clear_time_selection()
 
 	# Box selection in the timeline, with the mouse.
 	var timeline = EditorInterface.get_base_control().find_children("*", "MotionTimeline", true, false)[0]

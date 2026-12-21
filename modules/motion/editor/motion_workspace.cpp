@@ -1345,10 +1345,18 @@ int MotionWorkspace::_ensure_track(const NodePath &p_path, Animation::TrackType 
 	if (track >= 0) {
 		return track;
 	}
+	// After Auto Smooth, new motion moves smoothly too.
+	bool smooth = false;
+	for (int t = 0; t < animation->get_track_count() && !smooth; t++) {
+		smooth = MotionFalloff::is_motion_track(animation, t) && animation->track_get_interpolation_type(t) == Animation::INTERPOLATION_CUBIC;
+	}
 	track = animation->add_track(p_type);
 	animation->track_set_path(track, p_path);
 	if (p_type == Animation::TYPE_VALUE) {
 		animation->value_track_set_update_mode(track, Animation::is_variant_interpolatable(p_value) ? Animation::UPDATE_CONTINUOUS : Animation::UPDATE_DISCRETE);
+	}
+	if (smooth && p_type != Animation::TYPE_VALUE) {
+		animation->track_set_interpolation_type(track, Animation::INTERPOLATION_CUBIC);
 	}
 	return track;
 }
@@ -1997,15 +2005,74 @@ void MotionWorkspace::time_selection_operation(int p_operation) {
 			case TIME_THIN:
 				thinned += MotionFalloff::thin(animation, track, time_selection);
 				break;
+			case TIME_STOP: {
+				// Still where it is at the playhead, or where it is when the stop starts.
+				const double hold_in = time_selection.times[MotionTimeSelection::HOLD_IN];
+				const double hold_out = time_selection.times[MotionTimeSelection::HOLD_OUT];
+				const double at = time >= hold_in - 1e-6 && time <= hold_out + 1e-6 ? time : hold_in;
+				if (MotionFalloff::is_motion_track(animation, track)) {
+					MotionFalloff::stop(animation, track, time_selection, frame, MotionFalloff::track_value(animation, track, at));
+				}
+			} break;
 		}
 	}
 	if (own) {
-		static const char *names[] = { TTRC("Hold the Pose"), TTRC("Blend to Rest"), TTRC("Smooth"), TTRC("Thin Keys") };
-		commit_edit(TTRGET(names[CLAMP(p_operation, 0, 3)]));
+		static const char *names[] = { TTRC("Hold the Pose"), TTRC("Blend to Rest"), TTRC("Smooth"), TTRC("Thin Keys"), TTRC("Stop") };
+		commit_edit(TTRGET(names[CLAMP(p_operation, 0, 4)]));
 	}
 	if (p_operation == TIME_THIN) {
 		show_message(vformat(TTR("%d keys thinned away."), thinned));
 	}
+}
+
+void MotionWorkspace::auto_smooth() {
+	if (motion.is_null()) {
+		return;
+	}
+	Ref<Animation> animation = motion->get_animation();
+	const double frame = 1.0 / MAX(1.0, motion->get_fps());
+	const bool own = begin_edit();
+	animation = motion->get_animation();
+	int smoothed = 0;
+	int stops = 0;
+	int motion_tracks = 0;
+	for (int track = 0; track < animation->get_track_count(); track++) {
+		bool changed = false;
+		const int kept = MotionFalloff::auto_smooth(animation, track, frame, &changed);
+		if (kept >= 0) {
+			motion_tracks++;
+			stops += kept;
+			smoothed += changed ? 1 : 0;
+		}
+	}
+	if (own) {
+		if (smoothed > 0) {
+			commit_edit(TTR("Auto Smooth"));
+		} else {
+			cancel_edit();
+		}
+	}
+	if (smoothed > 0) {
+		show_message(vformat(TTR("%d tracks smoothed, %d new stops kept still. What was smoothed before is left as it was."), smoothed, stops));
+	} else if (motion_tracks > 0) {
+		show_message(TTR("Already smooth: nothing new since the last Auto Smooth."));
+	} else {
+		show_message(TTR("Nothing to smooth: key something first."));
+	}
+}
+
+void MotionWorkspace::stop_motion() {
+	if (motion.is_null()) {
+		return;
+	}
+	if (!time_selection.active) {
+		// A half-second stop from the playhead, easing in and out over a quarter second.
+		const double time = snap_time(playhead);
+		const double length = motion->get_length();
+		const double hold_out = MIN(length, time + 0.5);
+		set_time_selection(MAX(0.0, time - 0.25), time, hold_out, MIN(length, hold_out + 0.25));
+	}
+	time_selection_operation(TIME_STOP);
 }
 
 void MotionWorkspace::_time_menu_pressed(int p_id) {
@@ -2017,6 +2084,8 @@ void MotionWorkspace::_time_menu_pressed(int p_id) {
 		}
 	} else if (p_id == TIME_MENU_CLEAR) {
 		clear_time_selection();
+	} else if (p_id == TIME_STOP) {
+		stop_motion();
 	} else if (p_id >= TIME_MENU_HOLD_IN && p_id <= TIME_MENU_RAMP_OUT) {
 		static const int handles[] = { MotionTimeSelection::HOLD_IN, MotionTimeSelection::HOLD_OUT, MotionTimeSelection::RAMP_IN, MotionTimeSelection::RAMP_OUT };
 		time_selection_edge_at_playhead(handles[p_id - TIME_MENU_HOLD_IN]);
@@ -2119,6 +2188,8 @@ static const struct {
 	{ "ramp_end", TTRC("Ramp Ends at the Playhead"), Key::NONE },
 	{ "clear_time_selection", TTRC("Clear Time Selection"), Key::NONE },
 	{ "smooth", TTRC("Smooth"), Key::NONE },
+	{ "stop", TTRC("Stop"), Key::NONE },
+	{ "auto_smooth", TTRC("Auto Smooth"), Key::NONE },
 	{ "shot_view", TTRC("Shot View"), Key::C },
 	{ "pilot", TTRC("Pilot Shot Camera"), Key::NONE },
 	{ "monitor", TTRC("Shot Monitor"), Key::NONE },
@@ -2141,9 +2212,10 @@ void MotionWorkspace::_register_shortcuts() {
 	ED_SHORTCUT("motion_editor/ramp_end", motion_shortcuts[SHORTCUT_RAMP_END].title, KeyModifierMask::SHIFT | Key::BRACKETRIGHT);
 	ED_SHORTCUT("motion_editor/clear_time_selection", motion_shortcuts[SHORTCUT_CLEAR_TIME_SELECTION].title, KeyModifierMask::ALT | Key::BRACKETLEFT);
 	ED_SHORTCUT("motion_editor/smooth", motion_shortcuts[SHORTCUT_SMOOTH].title, KeyModifierMask::ALT | Key::S);
+	ED_SHORTCUT("motion_editor/stop", motion_shortcuts[SHORTCUT_STOP].title, KeyModifierMask::ALT | Key::H);
 	for (int i = 0; i < SHORTCUT_MAX; i++) {
 		// The ones with a modifier are registered above; asking again keeps them.
-		if (i != SHORTCUT_PLAY_FROM_START && i != SHORTCUT_PILOT && i != SHORTCUT_GRAPH && i != SHORTCUT_AUTO_KEY && i != SHORTCUT_RAMP_START && i != SHORTCUT_RAMP_END && i != SHORTCUT_CLEAR_TIME_SELECTION && i != SHORTCUT_SMOOTH) {
+		if (i != SHORTCUT_PLAY_FROM_START && i != SHORTCUT_PILOT && i != SHORTCUT_GRAPH && i != SHORTCUT_AUTO_KEY && i != SHORTCUT_RAMP_START && i != SHORTCUT_RAMP_END && i != SHORTCUT_CLEAR_TIME_SELECTION && i != SHORTCUT_SMOOTH && i != SHORTCUT_STOP) {
 			ED_SHORTCUT(_shortcut_path(TabShortcut(i)), motion_shortcuts[i].title, motion_shortcuts[i].key);
 		}
 	}
@@ -2276,6 +2348,12 @@ void MotionWorkspace::_run_shortcut(TabShortcut p_shortcut) {
 		} break;
 		case SHORTCUT_SMOOTH: {
 			time_selection_operation(TIME_SMOOTH);
+		} break;
+		case SHORTCUT_STOP: {
+			stop_motion();
+		} break;
+		case SHORTCUT_AUTO_SMOOTH: {
+			auto_smooth();
 		} break;
 		case SHORTCUT_AUTO_KEY: {
 			auto_key_button->set_pressed(!auto_key_button->is_pressed());
@@ -2795,6 +2873,8 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("clear_time_selection"), &MotionWorkspace::clear_time_selection);
 	ClassDB::bind_method(D_METHOD("time_selection_edge_at_playhead", "handle"), &MotionWorkspace::time_selection_edge_at_playhead);
 	ClassDB::bind_method(D_METHOD("change_time_selection_falloff", "amount", "side"), &MotionWorkspace::change_time_selection_falloff, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("auto_smooth"), &MotionWorkspace::auto_smooth);
+	ClassDB::bind_method(D_METHOD("stop_motion"), &MotionWorkspace::stop_motion);
 	ClassDB::bind_method(D_METHOD("get_time_selection_times"), &MotionWorkspace::get_time_selection_times);
 	ClassDB::bind_method(D_METHOD("set_time_selection_shape", "shape"), &MotionWorkspace::set_time_selection_shape);
 	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
@@ -2992,6 +3072,7 @@ MotionWorkspace::MotionWorkspace() {
 								 "[b]2. Bind.[/b] Select what moves (a character, a door, a camera) and press Bind. [b]+[/b] adds the cutscene's own camera, point or scene instance.\n\n"
 								 "[b]3. Pose and key.[/b] Move the playhead, then move or pose an element: with Auto Key on (the key button with the dot) it is keyed when you let go. A character's rig controls are listed under the elements: select one, move its handle. Motion Path and Onion Skin show where things go.\n\n"
 								 "[b]4. Falloff: change the motion, not a frame.[/b] Make a time selection: Shift+drag on the ruler, or [ and ] at the playhead (Shift+[ and Shift+] for the ramps). A pose made inside it changes the motion around the playhead, fading out through the ramps. Shift+wheel over the timeline widens or narrows the fade (Ctrl+Shift+wheel: the side under the mouse). Time Selection > Smooth (Alt+S) softens the motion in it. Alt+[ clears it.\n\n"
+								 "[b]Smooth and stop.[/b] Auto Smooth (timeline bar) makes everything move smoothly between its keys, any time. Stop (Alt+H) makes the selected thing come to rest across the time selection's hold and set off again, easing in and out.\n\n"
 								 "[b]5. Shape the curves.[/b] Graph shows the shown tracks as curves (G grab, S scale, T interpolation, V handles).\n\n"
 								 "[b]6. Shots.[/b] Select a camera element and press the Shots lane's [b]+[/b]: from there on, that camera is on screen. Shot View looks through it. Pilot flies it with the view's navigation; Key keys it. The Monitor shows the shot while you work.\n\n"
 								 "[b]7. Sound, subtitles, events.[/b] Drop audio on the timeline. The Subtitles and Events lanes' [b]+[/b] add lines, method calls and transmissions.\n\n"
@@ -3048,6 +3129,8 @@ MotionWorkspace::MotionWorkspace() {
 		popup->set_item_tooltip(-1, TTRC("The pose at the playhead, held across the selection (faded through the ramps)."));
 		popup->add_item(TTRC("Blend to Rest"), TIME_REST);
 		popup->set_item_tooltip(-1, TTRC("Back toward the rest pose (bones) or where the level has it (nodes) across the selection."));
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/stop"), TIME_STOP);
+		popup->set_item_tooltip(-1, TTRC("Makes what the timeline shows stop across the hold and set off again after it, easing into the stop and out of it through the ramps, without a wobble. Without a time selection, a half-second stop from the playhead."));
 		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/smooth"), TIME_SMOOTH);
 		popup->set_item_tooltip(-1, TTRC("Softens the motion: rounds off sudden starts, stops and turns, and takes the jitter out. Full in the hold, fading through the ramps; the whole cutscene without a time selection. Again to smooth more."));
 		popup->add_item(TTRC("Thin Keys"), TIME_THIN);
@@ -3070,6 +3153,18 @@ MotionWorkspace::MotionWorkspace() {
 	time_menu->set_disable_shortcuts(true);
 	timeline_bar->add_child(time_menu);
 	timeline_bar->move_child(time_menu, show_all_button->get_index());
+	auto_smooth_button = make_flat_button(TTRC("Auto Smooth: every track of the cutscene moves smoothly between its keys (a curve instead of straight lines), the keys staying as they are, and where something holds still it stays still. Use it any time; new keys follow. One undo step."));
+	auto_smooth_button->set_text(TTRC("Auto Smooth"));
+	auto_smooth_button->connect(SceneStringName(pressed), callable_mp(this, &MotionWorkspace::auto_smooth));
+	timeline_bar->add_child(auto_smooth_button);
+	timeline_bar->move_child(auto_smooth_button, time_menu->get_index());
+	stop_button = make_flat_button(TTRC("Stop: what the timeline shows stops across the time selection's hold and sets off again after it, easing in and out through its ramps. Without a time selection, a half-second stop from the playhead."));
+	stop_button->set_text(TTRC("Stop"));
+	stop_button->connect(SceneStringName(pressed), callable_mp(this, &MotionWorkspace::stop_motion));
+	timeline_bar->add_child(stop_button);
+	timeline_bar->move_child(stop_button, time_menu->get_index());
+	show_shortcut(stop_button, ED_GET_SHORTCUT("motion_editor/stop"));
+	show_shortcut(auto_smooth_button, ED_GET_SHORTCUT("motion_editor/auto_smooth"));
 	graph_button = make_flat_button(TTRC("Graph: the shown tracks' numbers as curves, to shape how they move between keys. Ctrl+Tab in the curves, or the button, goes back to the keys."));
 	graph_button->set_text(TTRC("Graph"));
 	graph_button->set_toggle_mode(true);

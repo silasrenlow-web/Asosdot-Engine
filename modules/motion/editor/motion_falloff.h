@@ -62,6 +62,20 @@ void blend_to(const Ref<Animation> &p_animation, int p_track, const MotionTimeSe
 // goes toward the blurred curve by the weight at its time. Corners round off and jitter goes; the
 // motion outside the selection stays. Each time smooths more. Returns whether the track changed.
 bool smooth(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame);
+// Whether a track carries motion that can be smoothed and stopped: transforms, blend shapes and
+// continuous values that blend.
+bool is_motion_track(const Ref<Animation> &p_animation, int p_track);
+// Smooth motion between the keys, the keys staying as they are: the track goes cubic (a curve
+// through its keys instead of straight lines), and where two keys in a row hold the same value
+// (a stop), keys a frame inside each end keep it still, so the curve doesn't drift or wobble
+// there. The keys are never moved. A track smoothed before keeps what it has: only a new stop, or
+// the track itself if it isn't a curve yet, changes (r_changed says whether anything did).
+// Returns the new stops kept still, or -1 if the track can't be smoothed.
+int auto_smooth(const Ref<Animation> &p_animation, int p_track, double p_frame, bool *r_changed = nullptr);
+// Stops the motion across the selection's hold, at p_target, easing into the stop through the ramp
+// before it and out of it through the ramp after (smoothly, whatever the selection's shape): the
+// keys inside the hold go, the hold's ends and a frame inside them hold p_target.
+void stop(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame, const Variant &p_target);
 // Removes the keys in the selection that the keys around them give anyway. Returns how many.
 int thin(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection);
 

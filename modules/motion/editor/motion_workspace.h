@@ -70,6 +70,8 @@ public:
 		SHORTCUT_RAMP_END,
 		SHORTCUT_CLEAR_TIME_SELECTION,
 		SHORTCUT_SMOOTH,
+		SHORTCUT_STOP,
+		SHORTCUT_AUTO_SMOOTH,
 		SHORTCUT_SHOT_VIEW,
 		SHORTCUT_PILOT,
 		SHORTCUT_MONITOR,
@@ -96,6 +98,7 @@ public:
 		TIME_REST,
 		TIME_SMOOTH,
 		TIME_THIN,
+		TIME_STOP,
 	};
 
 	enum TimeMenu {
@@ -203,6 +206,8 @@ private:
 	Button *show_all_button = nullptr;
 	MenuButton *event_menu = nullptr;
 	MenuButton *time_menu = nullptr;
+	Button *auto_smooth_button = nullptr;
+	Button *stop_button = nullptr;
 	Button *graph_button = nullptr;
 	AsosdotGraphEditor *graph = nullptr;
 	Ref<Animation> graph_animation;
@@ -437,6 +442,12 @@ public:
 	// Hold, Rest, Smooth or Thin over the time selection (or all of it without one), on the
 	// tracks the timeline shows. One undo step.
 	void time_selection_operation(int p_operation);
+	// Smooth motion between the keys of every track in the cutscene, the keys staying as they are,
+	// and stops kept still. One undo step.
+	void auto_smooth();
+	// Stops what the timeline shows across the time selection's hold, easing in and out through its
+	// ramps. Without a time selection, makes one first: a half-second stop from the playhead.
+	void stop_motion();
 
 	Dictionary get_layout() const;
 	void set_layout(const Dictionary &p_layout);
