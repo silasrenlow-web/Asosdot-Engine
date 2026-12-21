@@ -33,6 +33,7 @@
 #include "spinning_motion_shader.h"
 
 #include "core/config/engine.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
@@ -44,6 +45,7 @@ Ref<Shader> SpinningMotion3D::shaders[2];
 void SpinningMotion3D::free_shared() {
 	shaders[0] = Ref<Shader>();
 	shaders[1] = Ref<Shader>();
+	SpinningBlades::free_shared();
 }
 
 float SpinningMotion3D::_speed_factor() const {
@@ -63,6 +65,7 @@ void SpinningMotion3D::_update_shape() {
 	material->set_shader_parameter("disc_radius", radius);
 	material->set_shader_parameter("half_depth", depth * 0.5f);
 	material->set_shader_parameter("hub_radius", hub_radius);
+	_queue_blades();
 	update_gizmos();
 }
 
@@ -84,17 +87,56 @@ void SpinningMotion3D::_update_material() {
 	material->set_shader_parameter("contrast", streak_strength * Math::lerp(1.0f, 0.3f, _speed_factor()));
 	material->set_shader_parameter("blur_amount", get_blur_amount());
 	material->set_shader_parameter("spin_direction", clockwise ? 1.0f : -1.0f);
+	_update_blades();
 	_update_phase();
 }
 
 void SpinningMotion3D::_update_phase() {
 	material->set_shader_parameter("phase", phase);
 	material->set_shader_parameter("ghost_phase", ghost_phase);
+	// Turning the node the other way to the angles the shader measures.
+	blades.set_turn(clockwise ? -phase : phase);
 }
 
 void SpinningMotion3D::_update_processing() {
 	const bool preview = preview_in_editor || !Engine::get_singleton()->is_editor_hint();
 	set_process_internal(preview && is_inside_tree() && is_visible_in_tree());
+}
+
+void SpinningMotion3D::_queue_blades() {
+	// Cutting is work, and a handle drag asks many times a frame.
+	if (blades_queued || !is_inside_tree() || (blade_source.is_empty() && !blades.has_blades())) {
+		return;
+	}
+	blades_queued = true;
+	callable_mp(this, &SpinningMotion3D::_build_blades).call_deferred();
+}
+
+void SpinningMotion3D::_build_blades() {
+	blades_queued = false;
+	if (!is_inside_tree()) {
+		return;
+	}
+	Node *source = blade_source.is_empty() || !is_visible() ? nullptr : get_node_or_null(blade_source);
+	blades.build(this, source, radius, depth, hub_radius);
+	material->set_shader_parameter("disc_blades", blades.has_blades() ? 0.0f : 1.0f);
+	_update_blades();
+	_update_phase();
+	update_configuration_warnings();
+}
+
+void SpinningMotion3D::_update_blades() {
+	SpinningBlades::Look look;
+	look.blade_count = blade_count;
+	look.samples = blur_samples;
+	look.sweep = get_blur_amount() * blade_smear * float(Math::TAU) / blade_count;
+	look.opacity = blade_opacity;
+	look.sharpness = blade_sharpness;
+	// The trail lies behind the way it turns.
+	look.direction = clockwise ? 1.0f : -1.0f;
+	look.shaded = shaded;
+	look.layers = layers;
+	blades.set_look(look);
 }
 
 void SpinningMotion3D::_advance(double p_delta) {
@@ -110,12 +152,25 @@ void SpinningMotion3D::_advance(double p_delta) {
 
 void SpinningMotion3D::_notification(int p_what) {
 	switch (p_what) {
-		case NOTIFICATION_ENTER_TREE:
+		case NOTIFICATION_ENTER_TREE: {
+			_update_processing();
+			// The model may be added after this node; look once all are in.
+			_queue_blades();
+		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			_update_processing();
+			// Hiding this node gives the model its own blades back.
+			if (is_visible() != blades.has_blades()) {
+				_queue_blades();
+			}
+		} break;
+		case NOTIFICATION_LOCAL_TRANSFORM_CHANGED: {
+			_queue_blades();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			set_process_internal(false);
+			blades.clear();
+			material->set_shader_parameter("disc_blades", 1.0f);
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			_advance(get_process_delta_time());
@@ -243,6 +298,7 @@ bool SpinningMotion3D::is_preview_in_editor() const {
 void SpinningMotion3D::set_layers(uint32_t p_layers) {
 	layers = p_layers;
 	disc->set_layer_mask(layers);
+	_update_blades();
 }
 
 uint32_t SpinningMotion3D::get_layers() const {
@@ -255,6 +311,74 @@ float SpinningMotion3D::get_phase() const {
 
 AABB SpinningMotion3D::get_disc_aabb() const {
 	return AABB(Vector3(-radius, -depth * 0.5f, -radius), Vector3(radius * 2.0f, depth, radius * 2.0f));
+}
+
+void SpinningMotion3D::set_blade_source(const NodePath &p_path) {
+	blade_source = p_path;
+	if (is_inside_tree()) {
+		blades_queued = true;
+		callable_mp(this, &SpinningMotion3D::_build_blades).call_deferred();
+	}
+}
+
+NodePath SpinningMotion3D::get_blade_source() const {
+	return blade_source;
+}
+
+void SpinningMotion3D::set_blade_opacity(float p_opacity) {
+	blade_opacity = CLAMP(p_opacity, 0.0f, 1.0f);
+	_update_blades();
+}
+
+float SpinningMotion3D::get_blade_opacity() const {
+	return blade_opacity;
+}
+
+void SpinningMotion3D::set_blade_sharpness(float p_sharpness) {
+	blade_sharpness = CLAMP(p_sharpness, 0.0f, 1.0f);
+	_update_blades();
+}
+
+float SpinningMotion3D::get_blade_sharpness() const {
+	return blade_sharpness;
+}
+
+void SpinningMotion3D::set_blade_smear(float p_smear) {
+	blade_smear = CLAMP(p_smear, 0.0f, 2.0f);
+	_update_blades();
+}
+
+float SpinningMotion3D::get_blade_smear() const {
+	return blade_smear;
+}
+
+void SpinningMotion3D::set_blur_samples(int p_samples) {
+	blur_samples = CLAMP(p_samples, 4, 128);
+	_update_blades();
+}
+
+int SpinningMotion3D::get_blur_samples() const {
+	return blur_samples;
+}
+
+void SpinningMotion3D::refresh_blades() {
+	_queue_blades();
+}
+
+int SpinningMotion3D::get_blade_triangle_count() const {
+	return blades.get_triangle_count();
+}
+
+Callable SpinningMotion3D::_get_refresh_button() {
+	return callable_mp(this, &SpinningMotion3D::refresh_blades);
+}
+
+PackedStringArray SpinningMotion3D::get_configuration_warnings() const {
+	PackedStringArray warnings = Node3D::get_configuration_warnings();
+	if (!blade_source.is_empty() && !blades.has_blades() && !blades_queued && is_inside_tree() && is_visible()) {
+		warnings.push_back(RTR("No blades found in Blade Source. A blade has to lie wholly inside the spinning volume and reach from its inner half to its outer half: check Radius, Depth and where this node sits."));
+	}
+	return warnings;
 }
 
 void SpinningMotion3D::_bind_methods() {
@@ -293,6 +417,27 @@ void SpinningMotion3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "clockwise"), "set_clockwise", "is_clockwise");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "preview_in_editor"), "set_preview_in_editor", "is_preview_in_editor");
 
+	ADD_GROUP("Real Blades", "");
+	ClassDB::bind_method(D_METHOD("set_blade_source", "path"), &SpinningMotion3D::set_blade_source);
+	ClassDB::bind_method(D_METHOD("get_blade_source"), &SpinningMotion3D::get_blade_source);
+	ClassDB::bind_method(D_METHOD("set_blade_opacity", "opacity"), &SpinningMotion3D::set_blade_opacity);
+	ClassDB::bind_method(D_METHOD("get_blade_opacity"), &SpinningMotion3D::get_blade_opacity);
+	ClassDB::bind_method(D_METHOD("set_blade_sharpness", "sharpness"), &SpinningMotion3D::set_blade_sharpness);
+	ClassDB::bind_method(D_METHOD("get_blade_sharpness"), &SpinningMotion3D::get_blade_sharpness);
+	ClassDB::bind_method(D_METHOD("set_blade_smear", "smear"), &SpinningMotion3D::set_blade_smear);
+	ClassDB::bind_method(D_METHOD("get_blade_smear"), &SpinningMotion3D::get_blade_smear);
+	ClassDB::bind_method(D_METHOD("set_blur_samples", "samples"), &SpinningMotion3D::set_blur_samples);
+	ClassDB::bind_method(D_METHOD("get_blur_samples"), &SpinningMotion3D::get_blur_samples);
+	ClassDB::bind_method(D_METHOD("refresh_blades"), &SpinningMotion3D::refresh_blades);
+	ClassDB::bind_method(D_METHOD("get_blade_triangle_count"), &SpinningMotion3D::get_blade_triangle_count);
+	ClassDB::bind_method(D_METHOD("_get_refresh_button"), &SpinningMotion3D::_get_refresh_button);
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "blade_source", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node3D"), "set_blade_source", "get_blade_source");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "blade_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_blade_opacity", "get_blade_opacity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "blade_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_blade_sharpness", "get_blade_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "blade_smear", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_blade_smear", "get_blade_smear");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "blur_samples", PROPERTY_HINT_RANGE, "4,128,1"), "set_blur_samples", "get_blur_samples");
+	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "refresh_button", PROPERTY_HINT_TOOL_BUTTON, "Find Blades Again,Reload", PROPERTY_USAGE_EDITOR), "", "_get_refresh_button");
+
 	ADD_GROUP("Shape", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius", PROPERTY_HINT_RANGE, "0.05,20,0.01,or_greater,suffix:m"), "set_radius", "get_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "depth", PROPERTY_HINT_RANGE, "0.005,2,0.005,or_greater,suffix:m"), "set_depth", "get_depth");
@@ -326,6 +471,8 @@ SpinningMotion3D::SpinningMotion3D() {
 	disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	disc->set_gi_mode(GeometryInstance3D::GI_MODE_DISABLED);
 	add_child(disc, false, INTERNAL_MODE_BACK);
+	material->set_shader_parameter("disc_blades", 1.0f);
+	set_notify_local_transform(true);
 
 	_update_material();
 	_update_shape();

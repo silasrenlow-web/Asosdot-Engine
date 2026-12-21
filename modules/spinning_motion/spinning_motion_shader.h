@@ -44,6 +44,8 @@ uniform float blade_width;
 uniform float opacity;
 // Already scaled for the speed: a faster rotor shows less of its blades.
 uniform float contrast;
+// 0 when the model's own blades are drawn: then the disc is only a haze.
+uniform float disc_blades;
 // Part of the space between two blades that the exposure smears them over.
 uniform float blur_amount;
 uniform int blade_count;
@@ -175,7 +177,8 @@ void fragment() {
 	}
 	blades *= 0.25;
 	radial *= 0.25;
-	tip *= 0.25 * tip_color.a;
+	// The model's blades carry their own paint.
+	tip *= 0.25 * tip_color.a * disc_blades;
 
 	// Thin circular streaks, the trails of marks on the blades.
 	float arc_frequency = 38.0 / disc_radius;
@@ -183,11 +186,11 @@ void fragment() {
 	float arcs = noise(vec3(r * arc_frequency, cos(turn) * 1.6, sin(turn) * 1.6)) - 0.5;
 	arcs *= 1.0 - smoothstep(0.3, 0.9, fwidth(r) * arc_frequency);
 
-	float density = mix(1.0, blades, contrast) * (1.0 + arcs * contrast);
+	float density = mix(1.0, blades, contrast * disc_blades) * (1.0 + arcs * contrast);
 	// The blades overlap themselves more near the hub.
 	density *= mix(1.25, 0.85, clamp(r / disc_radius, 0.0, 1.0));
 
-	float alpha = clamp(opacity * density + tip * 0.2, 0.0, 0.95);
+	float alpha = clamp(opacity * mix(0.2, 1.0, disc_blades) * density + tip * 0.2, 0.0, 0.95);
 	// Seen along the disc the ray crosses much more of it, and leaving it from
 	// inside, very little.
 	float thickness = min((t_out - t_in) / max(half_depth * 2.0, 0.001), 3.0);
@@ -215,5 +218,29 @@ void fragment() {
 #else
 	DEPTH = clip.z / clip.w;
 #endif
+}
+)";
+
+// One faint copy of the model's blades. INSTANCE_CUSTOM.x = how faint.
+static const char *SPINNING_BLADE_SHADER = R"(
+uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
+uniform vec4 albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
+uniform vec3 uv_scale = vec3(1.0);
+uniform vec3 uv_offset = vec3(0.0);
+uniform float roughness = 0.6;
+uniform float metallic = 0.0;
+
+varying flat float copy_alpha;
+
+void vertex() {
+	UV = UV * uv_scale.xy + uv_offset.xy;
+	copy_alpha = INSTANCE_CUSTOM.x;
+}
+
+void fragment() {
+	ALBEDO = albedo.rgb * texture(albedo_texture, UV).rgb;
+	ROUGHNESS = roughness;
+	METALLIC = metallic;
+	ALPHA = copy_alpha;
 }
 )";

@@ -4,12 +4,14 @@
 		A rotor spinning too fast to draw: a translucent, motion-blurred disc.
 	</brief_description>
 	<description>
-		Fakes the look of a fast-spinning helicopter rotor, fan or turbine, where turning the real mesh would alias or is not possible. Hide the blade meshes, put this node on the hub and set [member radius] to the length of a blade. The disc lies in the node's XZ plane and turns around its Y axis; rotate the node for a tail rotor.
+		Fakes the look of a fast-spinning helicopter rotor, fan or turbine, where turning the real mesh would alias or is not possible. Put this node on the hub and set [member radius] to the length of a blade. Then either point [member blade_source] at the model, to blur its real blades, or hide the blade meshes and let the disc draw its own. The disc lies in the node's XZ plane and turns around its Y axis; rotate the node for a tail rotor.
 		The disc is a volume [member depth] thick, so it stays visible when seen from the side. The motion blur is computed, not sampled, so it never shimmers: a faster rotor smears its blades over more of the circle and looks smoother and softer. The pattern turns at its own readable rate rather than at [member speed], which no screen can show without it seeming to run backwards.
 		[b]There is no slow.[/b] [member speed] cannot go below [constant MIN_SPEED_RPM] (ten turns a second): any slower and the eye follows single blades, which a blurred disc cannot fake. To spin a rotor up or down, fade from the real blade meshes instead.
-		It is drawn with an ordinary transparent shader and works in every renderer. It casts no shadow.
+		[b]Real blades.[/b] With [member blade_source] set, the geometry that lies wholly inside the spinning volume and runs from its inner half to its outer half is taken out of the model's meshes and drawn as [member blur_samples] faint copies along the arc it sweeps, keeping its shape, color texture and paint. Blades mixed into one mesh with the airframe are fine, as long as they are not welded to it; parts touching a blade, such as tips and the rotor head, turn with it. A little droop below the volume is allowed for (5% of [member radius]). Nothing in the model is changed: hide this node, or clear the property, and the blades are back. The disc then only adds a faint haze. The copies take a [BaseMaterial3D]'s color, albedo texture, roughness and metallic and are lit per vertex. Skinned meshes and meshes with blend shapes are left alone.
+		The disc is an ordinary transparent shader and works in every renderer. Neither it nor the copies cast a shadow.
 		[codeblock]
 		# A helicopter's main and tail rotor.
+		$MainRotor.blade_source = ^"../Model"
 		$MainRotor.radius = 5.2
 		$MainRotor.speed = 2400.0
 		$TailRotor.radius = 0.9
@@ -19,6 +21,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_blade_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Triangles of the model that are drawn as blurred blades. [code]0[/code] when none were found.
+			</description>
+		</method>
 		<method name="get_blur_amount" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -31,6 +39,12 @@
 				How far the drawn pattern has turned, in radians. This is not the angle of a real blade.
 			</description>
 		</method>
+		<method name="refresh_blades">
+			<return type="void" />
+			<description>
+				Looks for the blades again. Changing this node's shape or place does it for you; call it after changing the model.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="blade_color" type="Color" setter="set_blade_color" getter="get_blade_color" default="Color(0.13, 0.13, 0.14, 1)">
@@ -39,8 +53,23 @@
 		<member name="blade_count" type="int" setter="set_blade_count" getter="get_blade_count" default="4">
 			Number of blades.
 		</member>
+		<member name="blade_opacity" type="float" setter="set_blade_opacity" getter="get_blade_opacity" default="0.6">
+			How strong the smear of the real blades is.
+		</member>
+		<member name="blade_sharpness" type="float" setter="set_blade_sharpness" getter="get_blade_sharpness" default="0.35">
+			How solid the blades look at the front of their smear. [code]0.0[/code] is only smear.
+		</member>
+		<member name="blade_smear" type="float" setter="set_blade_smear" getter="get_blade_smear" default="1.0">
+			Scales how long the arc of the smear is. It also follows [member speed].
+		</member>
+		<member name="blade_source" type="NodePath" setter="set_blade_source" getter="get_blade_source" default="NodePath(&quot;&quot;)">
+			The model whose own blades are blurred: every [MeshInstance3D] at and under this node is searched. Empty draws imitation blades.
+		</member>
 		<member name="blade_width" type="float" setter="set_blade_width" getter="get_blade_width" default="0.3">
 			Width of one blade in meters.
+		</member>
+		<member name="blur_samples" type="int" setter="set_blur_samples" getter="get_blur_samples" default="32">
+			How many copies make up the smear of the real blades. More is smoother and costs more.
 		</member>
 		<member name="clockwise" type="bool" setter="set_clockwise" getter="is_clockwise" default="false">
 			The way it turns, seen from the side the node's Y axis points to.
@@ -62,6 +91,9 @@
 		</member>
 		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="3.0">
 			Radius of the disc in meters.
+		</member>
+		<member name="refresh_button" type="Callable" setter="" getter="_get_refresh_button" default="Callable()">
+			Inspector button that runs [method refresh_blades].
 		</member>
 		<member name="shaded" type="bool" setter="set_shaded" getter="is_shaded" default="true">
 			Whether lights and shadows fall on the disc. If [code]false[/code] it shows its colors as they are.

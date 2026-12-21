@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "spinning_blades.h"
+
 #include "scene/3d/node_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/shader.h"
@@ -65,6 +67,14 @@ private:
 	bool preview_in_editor = true;
 	uint32_t layers = 1;
 
+	NodePath blade_source;
+	float blade_opacity = 0.6f;
+	float blade_sharpness = 0.35f;
+	float blade_smear = 1.0f;
+	int blur_samples = 32;
+	SpinningBlades blades;
+	bool blades_queued = false;
+
 	float phase = 0.0f;
 	float ghost_phase = 0.0f;
 
@@ -80,6 +90,10 @@ private:
 	void _update_processing();
 	void _advance(double p_delta);
 	float _speed_factor() const;
+	void _queue_blades();
+	void _build_blades();
+	void _update_blades();
+	Callable _get_refresh_button();
 
 protected:
 	void _notification(int p_what);
@@ -120,6 +134,22 @@ public:
 	// How far the pattern has turned, in radians. It is not the angle of a real
 	// blade, which at these speeds would alias.
 	float get_phase() const;
+
+	void set_blade_source(const NodePath &p_path);
+	NodePath get_blade_source() const;
+	void set_blade_opacity(float p_opacity);
+	float get_blade_opacity() const;
+	void set_blade_sharpness(float p_sharpness);
+	float get_blade_sharpness() const;
+	void set_blade_smear(float p_smear);
+	float get_blade_smear() const;
+	void set_blur_samples(int p_samples);
+	int get_blur_samples() const;
+	// Looks for the blades again, after the model changed.
+	void refresh_blades();
+	int get_blade_triangle_count() const;
+
+	PackedStringArray get_configuration_warnings() const override;
 	// How much of the space between two blades the motion blur covers, 0 to 1.
 	float get_blur_amount() const;
 

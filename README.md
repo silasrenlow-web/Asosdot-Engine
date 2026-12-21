@@ -132,12 +132,14 @@ picks Low, Medium or High; `mirror_reflections` adds True Reflection for real
 mirrored reflections at the price of a second render. Forward+, Mobile and
 Compatibility.
 
-**SpinningMotion3D.** A rotor spinning too fast to draw: hide a helicopter's or
-fan's blade meshes, put the node on the hub and set `radius`, `depth` and
-`speed` (600 to 6000 RPM; there is deliberately no slow). It draws a
-translucent disc with computed motion blur, faint blades and circular streaks
-that get smoother as the speed goes up, is correct from above, from the side and
-from inside, and costs one draw call. Forward+, Mobile and Compatibility.
+**SpinningMotion3D.** A rotor spinning too fast to draw: put the node on a
+helicopter's or fan's hub and set `radius`, `depth` and `speed` (600 to 6000
+RPM; there is deliberately no slow). Point `blade_source` at the model and its
+own blades are motion blurred, paint and all, even when they share meshes with
+the airframe; nothing in the model is changed. Without it, hide the blade meshes
+and the node draws a translucent disc with computed motion blur, faint blades
+and circular streaks that get smoother as the speed goes up. Forward+, Mobile
+and Compatibility.
 
 **Blood3D.** Squirts of blood for hits and wounds: drops spray out with gravity
 (direction, spread, speed, amount, size and lifetime are yours; one-shot,
