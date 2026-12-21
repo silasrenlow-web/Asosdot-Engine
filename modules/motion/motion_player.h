@@ -46,6 +46,7 @@ private:
 		RESTORE_BLEND_SHAPE,
 		RESTORE_PROCESS_MODE,
 		RESTORE_MIXER,
+		RESTORE_CAMERA, // In the editor preview: whether a camera was the current one.
 	};
 
 	struct Restore {
@@ -107,6 +108,13 @@ private:
 	bool free_when_finished = false;
 	HashMap<StringName, ObjectID> bindings;
 
+	// The editor preview (the Motion tab): plays over the edited scene, starts paused, stays at the
+	// end instead of finishing, and keeps the cutscene's own nodes between rebuilds, so they can be
+	// selected and moved.
+	bool editor_preview = false;
+	bool exiting_tree = false;
+	HashMap<StringName, ObjectID> kept_owned;
+
 	// Playback.
 	State state = STATE_STOPPED;
 	bool play_on_ready = false;
@@ -164,6 +172,7 @@ private:
 	void _emit_markers(double p_from, double p_to, bool p_inclusive_from);
 	void _fire_skip_events(double p_from, double p_to);
 
+	void _begin(Node *p_context, double p_from, State p_state);
 	void _process_frame(double p_delta);
 	void _end(bool p_skipped);
 	void _finish_now(bool p_skipped);
@@ -226,6 +235,15 @@ public:
 	Node *get_element_node(const StringName &p_element) const;
 	PackedStringArray get_missing_elements() const;
 	AnimationPlayer *get_animation_player() const;
+
+	// The Motion tab's preview. Not for games.
+	void set_editor_preview(bool p_preview);
+	bool is_editor_preview() const { return editor_preview; }
+	// Starts or rebuilds the preview, paused at p_time, after the cutscene changed.
+	void preview_rebuild(double p_time);
+	// Puts the scene back and frees what the cutscene made.
+	void preview_end();
+	int get_current_subtitle() const { return current_subtitle; }
 
 	static MotionPlayer *play_motion(const Ref<MotionAnimation> &p_motion, Node *p_context, const Dictionary &p_bindings = Dictionary());
 	static MotionPlayer *play_file(const String &p_path, Node *p_context, const Dictionary &p_bindings = Dictionary());

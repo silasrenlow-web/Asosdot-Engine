@@ -43,6 +43,21 @@
 class AsosdotAnimationClipBrowser;
 class AnimationPlayerEditorPlugin;
 class ImageTexture;
+class Node3D;
+class Skeleton3D;
+
+// Asosdot: an editor that takes the animation keys while it is open, such as the Motion tab. The
+// Inspector's key buttons, the 3D editor's Insert Key and the Skeleton editor's bone keys go to it
+// instead of the Animation dock.
+class AnimationKeyingTarget {
+public:
+	// A property as the Inspector keys it: "position", "bones/3/rotation", "blend_shapes/Smile".
+	virtual void keying_insert_property(Object *p_object, const String &p_property, const Variant &p_value) = 0;
+	virtual void keying_insert_transform(Node3D *p_node, const Transform3D &p_transform) = 0;
+	// Empty p_bones for every bone. p_existing_only keys only what already has a track.
+	virtual void keying_insert_bones(Skeleton3D *p_skeleton, const Vector<int> &p_bones, bool p_position, bool p_rotation, bool p_scale, bool p_existing_only) = 0;
+	virtual ~AnimationKeyingTarget() = default;
+};
 
 class AnimationPlayerEditor : public EditorDock {
 	GDCLASS(AnimationPlayerEditor, EditorDock);
@@ -144,6 +159,7 @@ class AnimationPlayerEditor : public EditorDock {
 
 	AnimationTrackEditor *track_editor = nullptr;
 	static AnimationPlayerEditor *singleton;
+	static AnimationKeyingTarget *keying_target;
 
 	// Onion skinning.
 	struct {
@@ -266,6 +282,11 @@ public:
 	Node *get_cached_root_node() const;
 
 	static AnimationPlayerEditor *get_singleton() { return singleton; }
+
+	// Asosdot: while set, keys go to p_target, and keying is on wherever keys can be made.
+	static void set_keying_target(AnimationKeyingTarget *p_target);
+	static AnimationKeyingTarget *get_keying_target() { return keying_target; }
+	static bool is_keying() { return keying_target || (singleton && singleton->track_editor && singleton->track_editor->has_keying()); }
 
 	bool is_pinned() const { return pin->is_pressed(); }
 	void unpin() {

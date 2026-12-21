@@ -13,6 +13,7 @@
 #include "core/object/class_db.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/marker_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/animation/animation_player.h"
@@ -236,11 +237,26 @@ Node *MotionPlayer::_resolve_element(const Dictionary &p_element, Node *p_contex
 
 Node *MotionPlayer::_make_owned(const Dictionary &p_element, Node *p_context) {
 	const MotionAnimation::ElementKind kind = MotionAnimation::ElementKind(int(p_element["kind"]));
+	const Ref<PackedScene> owned_scene = p_element["scene"];
+	const String signature = itos(kind) + "|" + (owned_scene.is_valid() ? owned_scene->get_path() : String()) + "|" + String(StringName(p_element["parent"]));
+	if (editor_preview) {
+		// The preview keeps its nodes between rebuilds while they stay the same kind of thing.
+		const StringName kept_name = p_element["name"];
+		const ObjectID *kept = kept_owned.getptr(kept_name);
+		Node *node = kept ? ObjectDB::get_instance<Node>(*kept) : nullptr;
+		if (node && String(node->get_meta(SNAME("_motion_signature"), String())) == signature) {
+			kept_owned.erase(kept_name);
+			if (Node3D *node_3d = Object::cast_to<Node3D>(node)) {
+				node_3d->set_transform(p_element["transform"]);
+			}
+			return node;
+		}
+	}
 	Node *node = nullptr;
 	if (kind == MotionAnimation::KIND_CAMERA) {
 		node = memnew(Camera3D);
 	} else if (kind == MotionAnimation::KIND_POINT) {
-		node = memnew(Node3D);
+		node = memnew(Marker3D);
 	} else {
 		const Ref<PackedScene> scene = p_element["scene"];
 		if (scene.is_valid()) {
@@ -265,6 +281,12 @@ Node *MotionPlayer::_make_owned(const Dictionary &p_element, Node *p_context) {
 	if (Node3D *node_3d = Object::cast_to<Node3D>(node)) {
 		node_3d->set_transform(p_element["transform"]);
 		node_3d->reset_physics_interpolation();
+	}
+	if (editor_preview) {
+		node->set_meta(SNAME("_motion_signature"), signature);
+		// An owner inside the scene gives it gizmos in the viewer. It isn't the scene's root, so a
+		// save of the scene leaves it out.
+		node->set_owner(parent);
 	}
 	return node;
 }
@@ -354,6 +376,11 @@ void MotionPlayer::_remember(RestoreKind p_kind, Object *p_object, const Vector<
 			ERR_FAIL_NULL(other);
 			restore.a = other->is_active();
 		} break;
+		case RESTORE_CAMERA: {
+			Camera3D *camera = Object::cast_to<Camera3D>(p_object);
+			ERR_FAIL_NULL(camera);
+			restore.a = camera->is_current();
+		} break;
 	}
 	restores.push_back(restore);
 }
@@ -436,6 +463,15 @@ void MotionPlayer::_restore_all(bool p_values) {
 			case RESTORE_MIXER:
 				Object::cast_to<AnimationMixer>(object)->set_active(restore.a);
 				break;
+			case RESTORE_CAMERA: {
+				Camera3D *camera = Object::cast_to<Camera3D>(object);
+				if (bool(restore.a)) {
+					camera->make_current();
+				} else if (camera->is_current()) {
+					// Not handed to the next camera: that would make another camera current in the scene.
+					camera->clear_current(false);
+				}
+			} break;
 		}
 	}
 	restores.clear();
@@ -546,6 +582,13 @@ void MotionPlayer::_apply_shot(bool p_allow_blend) {
 	if (camera && camera->is_inside_tree()) {
 		Viewport *viewport = camera->get_viewport();
 		Camera3D *live = viewport ? viewport->get_camera_3d() : nullptr;
+		if (editor_preview) {
+			// A camera made current in the editor would be saved as current with the scene.
+			if (live) {
+				_remember(RESTORE_CAMERA, live);
+			}
+			_remember(RESTORE_CAMERA, camera);
+		}
 		const double blend = shot >= 0 ? shots[shot].blend : 0.0;
 		if (p_allow_blend && old_shot >= -1 && blend > 0.0 && live && live != camera) {
 			const double room = (shot + 1 < int(shots.size()) ? shots[shot + 1].start : get_length()) - shots[shot].start;
@@ -576,7 +619,7 @@ void MotionPlayer::_free_sounds() {
 }
 
 void MotionPlayer::_update_sounds() {
-	const bool running = state == STATE_PLAYING || state == STATE_PAUSED;
+	const bool running = state == STATE_PLAYING || (state == STATE_PAUSED && !editor_preview);
 	for (SoundClip &clip : sounds) {
 		const bool active = running && time >= clip.start - CMP_EPSILON && time < clip.end;
 		Node *player = ObjectDB::get_instance<Node>(clip.player);
@@ -851,13 +894,22 @@ void MotionPlayer::play(double p_from) {
 
 	Node *ctx = get_node_or_null(context);
 	ERR_FAIL_NULL_MSG(ctx, vformat("MotionPlayer: the context \"%s\" isn't a node; it is where the cutscene's elements are found from.", String(context)));
+	_begin(ctx, p_from, STATE_PLAYING);
+	_set_processing(true);
+	emit_signal(SNAME("started"));
+}
+
+void MotionPlayer::_begin(Node *ctx, double p_from, State p_state) {
 	context_id = ctx->get_instance_id();
 
 	// The stage: what the cutscene owns lives here, in the level, and goes when it ends.
-	stage = memnew(Node3D);
-	stage->set_name("MotionStage");
-	ctx->add_child(stage, true, INTERNAL_MODE_BACK);
-	stage_id = stage->get_instance_id();
+	stage = ObjectDB::get_instance<Node3D>(stage_id);
+	if (!stage) {
+		stage = memnew(Node3D);
+		stage->set_name("MotionStage");
+		ctx->add_child(stage, true, INTERNAL_MODE_BACK);
+		stage_id = stage->get_instance_id();
+	}
 
 	Viewport *viewport = ctx->get_viewport();
 	Camera3D *live = viewport ? viewport->get_camera_3d() : nullptr;
@@ -891,6 +943,25 @@ void MotionPlayer::play(double p_from) {
 			elements[i].owned = owned;
 			if (owned) {
 				continue;
+			}
+			if (editor_preview && elements[i].restore) {
+				// Moving an element in the viewer to key it never changes the level: each rebuild
+				// puts back what it was, and the keys say where it goes.
+				if (Object::cast_to<Node3D>(node)) {
+					_remember(RESTORE_TRANSFORM, node);
+				}
+				LocalVector<Skeleton3D *> skeletons;
+				if (Skeleton3D *own_skeleton = Object::cast_to<Skeleton3D>(node)) {
+					skeletons.push_back(own_skeleton);
+				}
+				for (const Variant &found : node->find_children("*", "Skeleton3D", true, false)) {
+					skeletons.push_back(Object::cast_to<Skeleton3D>(found.get_validated_object()));
+				}
+				for (Skeleton3D *skeleton : skeletons) {
+					for (int bone = 0; skeleton && bone < skeleton->get_bone_count(); bone++) {
+						_remember(RESTORE_BONE, skeleton, Vector<StringName>(), bone);
+					}
+				}
 			}
 			if (bool(element["take_over"])) {
 				// The element's own animations would fight the cutscene for its bones and properties.
@@ -1028,22 +1099,20 @@ void MotionPlayer::play(double p_from) {
 	skip_held = 0.0;
 	skipped_end = false;
 	blending = false;
-	state = STATE_PLAYING;
+	state = p_state;
 
 	mixer->play(motion_animation_name());
-	if (time > 0.0) {
+	if (time > 0.0 || editor_preview) {
 		mixer->seek(time, true, true);
 	} else {
 		mixer->advance(0.0);
 	}
-	// The first shot cuts in: a cutscene starts on its shot, it doesn't glide to it.
+	// The first shot cuts in: a cutscene starts on its shot, it doesn't glide to it. Before its
+	// first shot the game's camera stays.
 	_update_lanes(false);
-	if (current_shot == -1 && !shots.is_empty()) {
-		// Starts before its first shot: keep the game's camera until then.
+	if (!editor_preview) {
+		_emit_markers(time, time, true);
 	}
-	_emit_markers(time, time, true);
-	_set_processing(true);
-	emit_signal(SNAME("started"));
 }
 
 void MotionPlayer::pause() {
@@ -1107,6 +1176,72 @@ void MotionPlayer::stop() {
 	}
 }
 
+// Editor preview.
+
+void MotionPlayer::set_editor_preview(bool p_preview) {
+	ERR_FAIL_COND_MSG(state != STATE_STOPPED, "MotionPlayer: stop it before changing the editor preview.");
+	editor_preview = p_preview;
+}
+
+void MotionPlayer::preview_rebuild(double p_time) {
+	ERR_FAIL_COND(!editor_preview);
+	Node *ctx = is_inside_tree() ? get_node_or_null(context) : nullptr;
+	if (!ctx || motion.is_null()) {
+		preview_end();
+		return;
+	}
+	const bool was_playing = state == STATE_PLAYING;
+	if (state != STATE_STOPPED) {
+		// Put the scene back, but keep the cutscene's own nodes for the next build.
+		kept_owned.clear();
+		for (const ElementState &element : elements) {
+			if (element.owned && ObjectDB::get_instance(element.node)) {
+				kept_owned[element.name] = element.node;
+			}
+		}
+		_free_sounds();
+		blending = false;
+		mixer->stop();
+		_restore_all(true);
+		if (blend_camera) {
+			blend_camera->queue_free();
+			blend_camera = nullptr;
+		}
+		Node *still = ObjectDB::get_instance<Node>(blend_still);
+		if (still) {
+			still->queue_free();
+		}
+		blend_still = ObjectID();
+		state = STATE_STOPPED;
+	}
+	_begin(ctx, p_time, was_playing ? STATE_PLAYING : STATE_PAUSED);
+	// Nodes of elements that went away or changed kind.
+	for (const KeyValue<StringName, ObjectID> &E : kept_owned) {
+		Node *node = ObjectDB::get_instance<Node>(E.value);
+		if (node) {
+			if (node->get_parent()) {
+				node->get_parent()->remove_child(node);
+			}
+			node->queue_free();
+		}
+	}
+	kept_owned.clear();
+	_set_processing(true);
+}
+
+void MotionPlayer::preview_end() {
+	if (state != STATE_STOPPED) {
+		_cleanup(true);
+	}
+	for (const KeyValue<StringName, ObjectID> &E : kept_owned) {
+		Node *node = ObjectDB::get_instance<Node>(E.value);
+		if (node) {
+			node->queue_free();
+		}
+	}
+	kept_owned.clear();
+}
+
 void MotionPlayer::_process_frame(double p_delta) {
 	if (state == STATE_BLENDING_OUT) {
 		_update_blend(p_delta);
@@ -1146,6 +1281,10 @@ void MotionPlayer::_process_frame(double p_delta) {
 	}
 	_update_lanes(true);
 	if (time >= length - CMP_EPSILON) {
+		if (editor_preview) {
+			pause(); // The preview waits at the end.
+			return;
+		}
 		_end(false);
 	}
 }
@@ -1212,7 +1351,8 @@ void MotionPlayer::_cleanup(bool p_restore_camera) {
 	}
 	Node *stage_node = ObjectDB::get_instance<Node>(stage_id);
 	if (stage_node) {
-		if (stage_node->get_parent()) {
+		// Leaving the tree, the level is busy with its children and frees the stage itself.
+		if (stage_node->get_parent() && !exiting_tree) {
 			stage_node->get_parent()->remove_child(stage_node);
 		}
 		stage_node->queue_free();
@@ -1342,7 +1482,9 @@ void MotionPlayer::_notification(int p_what) {
 		case NOTIFICATION_EXIT_TREE: {
 			if (state != STATE_STOPPED) {
 				// The level is going (a scene change from a key, say): put things back quietly.
+				exiting_tree = true;
 				_cleanup(false);
+				exiting_tree = false;
 			}
 		} break;
 	}

@@ -192,7 +192,6 @@ class Skeleton3DEditor : public VBoxContainer {
 	bool can_drop_data_fw(const Point2 &p_point, const Variant &p_data, Control *p_from) const;
 	void drop_data_fw(const Point2 &p_point, const Variant &p_data, Control *p_from);
 
-	void set_keyable(const bool p_keyable);
 	void set_bone_options_enabled(const bool p_bone_options_enabled);
 
 	// Handle.
@@ -255,6 +254,8 @@ protected:
 
 public:
 	static Skeleton3DEditor *get_singleton() { return singleton; }
+
+	void set_keyable(const bool p_keyable);
 
 	void select_bone(int p_idx);
 

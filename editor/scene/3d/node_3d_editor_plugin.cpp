@@ -3059,7 +3059,7 @@ void Node3DEditorViewport::_sinput(const Ref<InputEvent> &p_event) {
 				return;
 			}
 
-			if (!AnimationPlayerEditor::get_singleton()->get_track_editor()->has_keying()) {
+			if (!AnimationPlayerEditor::is_keying()) {
 				set_message(TTR("Keying is disabled (no key inserted)."));
 				return;
 			}

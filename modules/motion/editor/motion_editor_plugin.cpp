@@ -7,17 +7,21 @@
 #include "motion_editor_plugin.h"
 
 #include "../motion_animation.h"
+#include "motion_workspace.h"
 
 #include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
 #include "editor/editor_interface.h"
+#include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
+#include "editor/editor_string_names.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/animation/animation_player.h"
 #include "scene/gui/menu_button.h"
+#include "scene/resources/font.h"
 
 Error MotionAnimationPlayerInspectorPlugin::save_as_cutscene(AnimationPlayer *p_player, const StringName &p_animation, const String &p_path, Node *p_context, String *r_summary) {
 	ERR_FAIL_NULL_V(p_player, ERR_INVALID_PARAMETER);
@@ -126,8 +130,134 @@ void MotionAnimationPlayerInspectorPlugin::_file_chosen(const String &p_path) {
 	EditorToaster::get_singleton()->popup_str(vformat(TTR("Saved %s: %s"), p_path.get_file(), summary));
 }
 
+/// The Motion tab.
+
+EditorPlugin *MotionEditorPlugin::_get_node_3d_plugin() {
+	if (!node_3d_plugin) {
+		node_3d_plugin = EditorNode::get_singleton()->get_editor_main_screen()->get_plugin_by_name("3D");
+	}
+	return node_3d_plugin;
+}
+
+const Ref<Texture2D> MotionEditorPlugin::get_plugin_icon() const {
+	return EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("MotionAnimation"), EditorStringName(EditorIcons));
+}
+
+bool MotionEditorPlugin::hosts_main_screen_of(const EditorPlugin *p_plugin) const {
+	// The viewer is the 3D editor: picking a 3D node to bind or key it doesn't leave the tab.
+	return workspace->is_active() && p_plugin && p_plugin == node_3d_plugin;
+}
+
+void MotionEditorPlugin::make_visible(bool p_visible) {
+	EditorPlugin *viewer = _get_node_3d_plugin();
+	ERR_FAIL_NULL(viewer);
+	if (p_visible) {
+		viewer->make_visible(true);
+		workspace->set_active(true);
+		Node *selected = nullptr;
+		const List<Node *> top = EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list();
+		if (!top.is_empty()) {
+			selected = top.front()->get();
+		}
+		viewer->edit(Object::cast_to<Node3D>(selected));
+	} else {
+		workspace->set_active(false);
+		viewer->make_visible(false);
+	}
+}
+
+bool MotionEditorPlugin::handles(Object *p_object) const {
+	return Object::cast_to<MotionAnimation>(p_object) != nullptr;
+}
+
+void MotionEditorPlugin::edit(Object *p_object) {
+	MotionAnimation *motion = Object::cast_to<MotionAnimation>(p_object);
+	if (motion) {
+		// A cutscene opened from the FileSystem dock: edit it here, as a file of its own.
+		if (!motion->get_path().is_empty() && !motion->get_path().contains("::")) {
+			workspace->edit_motion(Ref<MotionAnimation>(motion));
+		}
+		return;
+	}
+	if (workspace->is_active() && _get_node_3d_plugin()) {
+		node_3d_plugin->edit(p_object);
+	}
+}
+
+void MotionEditorPlugin::forward_3d_force_draw_over_viewport(Control *p_overlay) {
+	if (!workspace->is_active() || !workspace->shot_view) {
+		return;
+	}
+	const String text = workspace->get_subtitle_text();
+	if (text.is_empty()) {
+		return;
+	}
+	// The line as the player will read it, low in the shot.
+	const Ref<Font> font = p_overlay->get_theme_font(SceneStringName(font), SNAME("Label"));
+	const int size = int(MAX(14.0, p_overlay->get_size().height * 0.035));
+	const float width = p_overlay->get_size().width * 0.8;
+	const Vector2 text_size = font->get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, width, size);
+	const Vector2 position((p_overlay->get_size().width - width) * 0.5, p_overlay->get_size().height * 0.9 - text_size.height);
+	const Rect2 back(Vector2(p_overlay->get_size().width * 0.5 - text_size.width * 0.5 - size * 0.5, position.y - size * 0.25), Vector2(text_size.width + size, text_size.height + size * 0.5));
+	p_overlay->draw_rect(back, Color(0, 0, 0, 0.55));
+	p_overlay->draw_multiline_string(font, position + Vector2(0, font->get_ascent(size)), text, HORIZONTAL_ALIGNMENT_CENTER, width, size, -1, Color(1, 1, 1));
+}
+
+String MotionEditorPlugin::get_unsaved_status(const String &p_for_scene) const {
+	// Asked for a scene, it is the level's business; asked on quit, the cutscene's too.
+	if (!p_for_scene.is_empty() || !workspace->is_dirty()) {
+		return String();
+	}
+	const String path = workspace->get_motion()->get_path();
+	return path.is_empty() ? TTR("Save the unsaved cutscene before closing?") : vformat(TTR("Save changes to the cutscene \"%s\" before closing?"), path.get_file());
+}
+
+void MotionEditorPlugin::save_external_data() {
+	// Saving the scene saves the cutscene made over it too, when it has a file.
+	const Ref<MotionAnimation> motion = workspace->get_motion();
+	if (workspace->is_dirty() && !motion->get_path().is_empty() && !motion->get_path().contains("::")) {
+		workspace->save_motion();
+	}
+}
+
+void MotionEditorPlugin::apply_changes() {
+	workspace->scene_saving();
+}
+
+void MotionEditorPlugin::_scene_saved(const String &p_path) {
+	workspace->scene_saved();
+}
+
+void MotionEditorPlugin::_scene_changed() {
+	workspace->scene_saved();
+}
+
+void MotionEditorPlugin::set_window_layout(Ref<ConfigFile> p_layout) {
+	if (p_layout->has_section_key("MotionEditor", "layout")) {
+		workspace->set_layout(p_layout->get_value("MotionEditor", "layout"));
+	}
+}
+
+void MotionEditorPlugin::get_window_layout(Ref<ConfigFile> p_layout) {
+	p_layout->set_value("MotionEditor", "layout", workspace->get_layout());
+}
+
 MotionEditorPlugin::MotionEditorPlugin() {
 	Ref<MotionAnimationPlayerInspectorPlugin> inspector_plugin;
 	inspector_plugin.instantiate();
 	add_inspector_plugin(inspector_plugin);
+
+	workspace = memnew(MotionWorkspace);
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, workspace);
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, workspace->get_toolbar());
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_BOTTOM, workspace->get_timeline_panel());
+}
+
+void MotionEditorPlugin::_notification(int p_what) {
+	if (p_what == NOTIFICATION_ENTER_TREE) {
+		// The editor's lists of plugins are made after the plugins themselves.
+		set_force_draw_over_forwarding_enabled();
+		EditorNode::get_singleton()->connect("scene_saved", callable_mp(this, &MotionEditorPlugin::_scene_saved));
+		EditorNode::get_singleton()->connect("scene_changed", callable_mp(this, &MotionEditorPlugin::_scene_changed));
+	}
 }

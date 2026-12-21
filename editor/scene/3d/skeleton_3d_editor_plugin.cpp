@@ -284,6 +284,10 @@ void BonePropertiesEditor::set_target(const String &p_prop) {
 }
 
 void BonePropertiesEditor::_property_keyed(const String &p_path, bool p_advance) {
+	if (AnimationKeyingTarget *target = AnimationPlayerEditor::get_keying_target()) {
+		target->keying_insert_property(skeleton, p_path, skeleton->get(p_path));
+		return;
+	}
 	AnimationTrackEditor *te = AnimationPlayerEditor::get_singleton()->get_track_editor();
 	if (!te || !te->has_keying()) {
 		return;
@@ -468,6 +472,16 @@ void Skeleton3DEditor::reset_pose(const bool p_all_bones) {
 
 void Skeleton3DEditor::insert_keys(const bool p_all_bones, const bool p_enable_modifier) {
 	ERR_FAIL_COND(!skeleton);
+
+	if (AnimationKeyingTarget *target = AnimationPlayerEditor::get_keying_target()) {
+		// Asosdot: the Motion tab (or another keying target) takes the keys.
+		Vector<int> bones;
+		for (int bone : get_selected_bones(skeleton)) {
+			bones.push_back(bone);
+		}
+		target->keying_insert_bones(skeleton, bones, key_loc_button->is_pressed(), key_rot_button->is_pressed(), key_scale_button->is_pressed(), !p_all_bones);
+		return;
+	}
 
 	AnimationTrackEditor *te = AnimationPlayerEditor::get_singleton()->get_track_editor();
 	bool is_read_only = te->is_read_only();
@@ -1415,7 +1429,7 @@ void Skeleton3DEditor::create_editors() {
 	pose_editor->set_visible(false);
 	add_child(pose_editor);
 
-	set_keyable(te->has_keying());
+	set_keyable(AnimationPlayerEditor::is_keying());
 }
 
 void Skeleton3DEditor::_loc_toggled(bool p_toggled_on) {

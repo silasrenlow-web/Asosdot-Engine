@@ -2,7 +2,21 @@
 
 A `.maa` file ("Motion Animated Animation") is a cutscene: the things it moves, their animation, which camera is on screen when, sounds (3D ones ride on a character or sit at a point), subtitles, and on/off switches. A `MotionPlayer` plays it in a level and gives everything back when it ends.
 
-This is the first part of the Motion Editor. The Motion tab, where a cutscene is laid out and posed, comes next. Until then a `.maa` is made from an AnimationPlayer animation, from code, or edited in the Inspector.
+A cutscene is made in the **Motion** tab, over the level it plays in. It can also be made from an AnimationPlayer animation or from code. Rig controls, falloff posing, a graph view and a pilot camera come in later parts.
+
+## Make one in the Motion tab
+
+Open the level, then the **Motion** tab at the top of the editor. The tab takes the whole window: the side docks and the bottom panel make way, except the Inspector, and come back when you leave.
+
+- **The viewer** in the middle is the 3D editor. Move, rotate and pose things there as usual.
+- **The toolbar** above it: the cutscene menu (New, Open, Save, Save As, Settings), rewind, play, the timecode, **Key** and **Shot View** (look through the shot's camera, with its subtitles).
+- **Elements** on the left: what the cutscene moves or uses. **Bind** adds the nodes selected in the viewer, found in the level by their path. With nothing selected it lets you pick one from the scene. **+** adds the cutscene's own camera, point or scene instance, made when it plays and freed when it ends. Double-click an element for its settings in the Inspector.
+- **The timeline** under the viewer: fixed lanes for shots, sounds, subtitles and events, then the tracks of the selected elements (or of all with **Show All**). Each lane's **+** adds at the playhead. Drag a clip's middle or ends, drag keys, Ctrl+wheel to zoom, middle-drag to pan, Delete to remove. Drop audio files on it for sounds.
+- **The Inspector** edits whatever is picked: the cutscene's settings, a clip, a key, an element.
+
+To key, move or pose something at the playhead and press **Key** (or a key button in the Inspector, or bone keys in the skeleton editor). Keys go into the cutscene, not the scene's AnimationPlayer. With no time selection, a key is a plain key.
+
+The preview never changes the level. A moved element goes back where it was at each change, and the keys say where it goes. Saving the scene saves it as the level has it, and leaving the tab puts everything back. Each change in the tab is one undo step. Saving the scene also saves the cutscene if it has a file.
 
 ## Play one
 
@@ -75,4 +89,6 @@ A `.maa` is written in Godot's text resource syntax, with its uid in the header,
 
 ## Tests
 
-`misc/scripts/test_motion_player.py --engine bin/asosdot.windows.editor.x86_64.console.exe` runs 76 headless checks of the resource, the file and the player at a fixed 60 fps. It then opens the editor headless to check that a saved `.maa` gets its uid and that the AnimationPlayer button works.
+`misc/scripts/test_motion_player.py --engine bin/asosdot.windows.editor.x86_64.console.exe` runs the headless checks of the resource, the file and the player at a fixed 60 fps. It then opens the editor headless to check that a saved `.maa` gets its uid and that the AnimationPlayer button works.
+
+`misc/scripts/test_motion_editor.py --engine bin/asosdot.windows.editor.x86_64.exe` drives the Motion tab in a headless editor. It checks the full-space layout, binding, an own camera with a gizmo, keys and the preview, a shot, a subtitle, a sound, an on/off key, undo, saving the .maa, the level saved unchanged, leaving the tab, and opening the .maa again. Give it the main exe: stopping the console wrapper leaves the editor running.

@@ -30,13 +30,13 @@
 
 #include "animation_player_editor_plugin.h"
 
-#include "editor/animation/animation_clip_browser.h"
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
+#include "editor/animation/animation_clip_browser.h"
 #include "editor/animation/animation_tree_editor_plugin.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/docks/inspector_dock.h"
@@ -46,6 +46,7 @@
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_validation_panel.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h" // For onion skinning.
+#include "editor/scene/3d/skeleton_3d_editor_plugin.h"
 #include "editor/scene/canvas_item_editor_plugin.h" // For onion skinning.
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
@@ -2076,6 +2077,18 @@ void AnimationPlayerEditor::_bind_methods() {
 }
 
 AnimationPlayerEditor *AnimationPlayerEditor::singleton = nullptr;
+AnimationKeyingTarget *AnimationPlayerEditor::keying_target = nullptr;
+
+void AnimationPlayerEditor::set_keying_target(AnimationKeyingTarget *p_target) {
+	if (keying_target == p_target) {
+		return;
+	}
+	keying_target = p_target;
+	// Everything that shows key buttons listens to the track editor's keying.
+	if (singleton && singleton->track_editor) {
+		singleton->track_editor->emit_signal(SNAME("keying_changed"));
+	}
+}
 
 AnimationPlayer *AnimationPlayerEditor::get_player() const {
 	return player;
@@ -2386,6 +2399,13 @@ void AnimationPlayerEditorPlugin::_notification(int p_what) {
 }
 
 void AnimationPlayerEditorPlugin::_property_keyed(const String &p_keyed, const Variant &p_value, bool p_advance) {
+	if (AnimationKeyingTarget *target = AnimationPlayerEditor::get_keying_target()) {
+		Object *edited = InspectorDock::get_inspector_singleton()->get_edited_object();
+		if (edited) {
+			target->keying_insert_property(edited, p_keyed, p_value);
+		}
+		return;
+	}
 	AnimationTrackEditor *te = anim_editor->get_track_editor();
 	if (!te || !te->has_keying()) {
 		return;
@@ -2395,6 +2415,12 @@ void AnimationPlayerEditorPlugin::_property_keyed(const String &p_keyed, const V
 }
 
 void AnimationPlayerEditorPlugin::_transform_key_request(Object *sp, const String &p_sub, const Transform3D &p_key) {
+	if (AnimationKeyingTarget *target = AnimationPlayerEditor::get_keying_target()) {
+		if (Node3D *node = Object::cast_to<Node3D>(sp)) {
+			target->keying_insert_transform(node, p_key);
+		}
+		return;
+	}
 	if (!anim_editor->get_track_editor()->has_keying()) {
 		return;
 	}
@@ -2408,7 +2434,10 @@ void AnimationPlayerEditorPlugin::_transform_key_request(Object *sp, const Strin
 }
 
 void AnimationPlayerEditorPlugin::_update_keying() {
-	InspectorDock::get_inspector_singleton()->set_keying(anim_editor->get_track_editor()->has_keying());
+	InspectorDock::get_inspector_singleton()->set_keying(AnimationPlayerEditor::is_keying());
+	if (Skeleton3DEditor::get_singleton()) {
+		Skeleton3DEditor::get_singleton()->set_keyable(AnimationPlayerEditor::is_keying());
+	}
 }
 
 void AnimationPlayerEditorPlugin::edit(Object *p_object) {
