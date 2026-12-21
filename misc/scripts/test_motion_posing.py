@@ -254,6 +254,33 @@ func _run() -> void:
 	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
 	check("one undo takes the key away and does not key it again", animation.track_find_key(heli_track, 0.5, Animation.FIND_MODE_APPROX) < 0 and animation.track_get_key_count(heli_track) == heli_keys - 1, animation.track_get_key_count(heli_track))
 
+	# Between two frames (where playback used to stop) the key goes on the nearest frame, so the pose
+	# shown at the playhead is never quite the keyed one: Auto Key used to key again forever (a freeze).
+	ws.set_playhead(0.51)
+	await frames(2)
+	var history_before := history.get_version()
+	var leaning := Quaternion(Vector3.RIGHT, 0.7)
+	await act(skeleton, "set_bone_pose_rotation", [arm, leaning], [arm, skeleton.get_bone_pose_rotation(arm)])
+	await frames(6)
+	check("posing between frames keys once, not forever", history.get_version() - history_before == 1, history.get_version() - history_before)
+	animation = motion.get_animation()
+	arm_track = track_of("Tim/Skeleton3D:arm", Animation.TYPE_ROTATION_3D)
+	key = animation.track_find_key(arm_track, 0.5, Animation.FIND_MODE_APPROX)
+	check("... on the nearest frame", key >= 0 and Quaternion(animation.track_get_key_value(arm_track, key)).is_equal_approx(leaning), key)
+	check("... and the pose stays as posed", skeleton.get_bone_pose_rotation(arm).is_equal_approx(leaning), skeleton.get_bone_pose_rotation(arm))
+	await act(heli, "set_visible", [true], [true])
+	check("a later edit doesn't key it again", history.get_version() - history_before == 1, history.get_version() - history_before)
+
+	# Pausing stops on a frame.
+	await at(0.0)
+	get_viewport().gui_release_focus()
+	await press(KEY_SPACE)
+	await frames(5)
+	await press(KEY_SPACE)
+	var paused_frame: float = ws.get_playhead() * motion.fps
+	await frames(3)
+	check("pausing stops on a frame", paused_frame > 0.0 and is_equal_approx(paused_frame, round(paused_frame)) and is_equal_approx(ws.get_playhead() * motion.fps, paused_frame), paused_frame)
+
 	# Keys.
 	get_viewport().gui_release_focus()
 	await press(KEY_K, true)

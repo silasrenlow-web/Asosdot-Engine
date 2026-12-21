@@ -997,7 +997,8 @@ void MotionWorkspace::_sync_owned_transforms() {
 
 void MotionWorkspace::_history_changed() {
 	// Emitted when an action is committed (not on undo or redo, which emit version_changed).
-	if (!active || motion.is_null() || auto_key_queued) {
+	if (!active || motion.is_null() || auto_key_queued || auto_keying) {
+		// Auto Key's own commit: looking again would key forever when the keyed pose can't be shown exactly.
 		return;
 	}
 	auto_key_queued = true;
@@ -1023,8 +1024,12 @@ void MotionWorkspace::_after_commit() {
 			const bool own = begin_edit();
 			_key_live_changes(changes);
 			if (own) {
+				auto_keying = true;
 				commit_edit(TTR("Auto Key"));
+				auto_keying = false;
 			}
+			// What is on screen is keyed now: a pose the keys can't show exactly (between frames) isn't a new change.
+			_remember_applied();
 		}
 	}
 	_sync_owned_transforms();
@@ -2425,6 +2430,8 @@ void MotionWorkspace::_play_pressed() {
 	}
 	if (preview->get_state() == MotionPlayer::STATE_PLAYING) {
 		preview->pause();
+		// Keys go on frames: stopping between two would show a pose no key can make.
+		set_playhead(snap_time(preview->get_time()));
 	} else {
 		if (playhead >= motion->get_length() - CMP_EPSILON) {
 			set_playhead(0.0);

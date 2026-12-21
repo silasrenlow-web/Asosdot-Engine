@@ -148,6 +148,7 @@ private:
 	int sampling_depth = 0;
 	bool auto_key = true;
 	bool auto_key_queued = false;
+	bool auto_keying = false;
 	Button *auto_key_button = nullptr;
 
 	// Keys taken by a shortcut, so their release goes nowhere else (the 3D view maximizes on Space's).

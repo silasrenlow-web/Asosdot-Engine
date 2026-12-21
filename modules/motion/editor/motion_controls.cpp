@@ -110,7 +110,20 @@ Skeleton3D *MotionControls::get_skeleton() const {
 	if (!workspace || String(actor).is_empty()) {
 		return nullptr;
 	}
-	return _find_skeleton(workspace->get_element_node(actor));
+	Node *node = workspace->get_element_node(actor);
+	if (!node) {
+		return nullptr;
+	}
+	if (cached_actor_node == node->get_instance_id()) {
+		Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(cached_skeleton);
+		if (skeleton && (skeleton == node || node->is_ancestor_of(skeleton))) {
+			return skeleton;
+		}
+	}
+	Skeleton3D *skeleton = _find_skeleton(node);
+	cached_actor_node = node->get_instance_id();
+	cached_skeleton = skeleton ? skeleton->get_instance_id() : ObjectID();
+	return skeleton;
 }
 
 StringName MotionControls::find_actor_of(Node *p_node) const {

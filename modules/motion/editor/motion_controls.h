@@ -43,6 +43,9 @@ class MotionControls : public VBoxContainer, public SkeletonRigDisplay {
 	// The skeleton editor shows a skeleton a moment after it is selected: its gizmo is put on the
 	// selected bones once it does.
 	ObjectID refreshed_skeleton;
+	// get_skeleton() is asked once per track when the timeline lists them: the search is kept.
+	mutable ObjectID cached_actor_node;
+	mutable ObjectID cached_skeleton;
 
 	struct Slider {
 		ObjectID mesh;
