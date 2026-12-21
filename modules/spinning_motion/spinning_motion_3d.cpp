@@ -1,0 +1,332 @@
+/**************************************************************************/
+/*  spinning_motion_3d.cpp                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "spinning_motion_3d.h"
+
+#include "spinning_motion_shader.h"
+
+#include "core/config/engine.h"
+#include "core/object/class_db.h"
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/resources/3d/primitive_meshes.h"
+
+static constexpr int SEGMENTS = 48;
+
+Ref<Shader> SpinningMotion3D::shaders[2];
+
+void SpinningMotion3D::free_shared() {
+	shaders[0] = Ref<Shader>();
+	shaders[1] = Ref<Shader>();
+}
+
+float SpinningMotion3D::_speed_factor() const {
+	return (speed - MIN_SPEED_RPM) / (MAX_SPEED_RPM - MIN_SPEED_RPM);
+}
+
+float SpinningMotion3D::get_blur_amount() const {
+	return Math::lerp(0.35f, 0.95f, Math::sqrt(_speed_factor()));
+}
+
+void SpinningMotion3D::_update_shape() {
+	// Around the circle, not inside it, so the polygon does not cut the rim.
+	const float outer = radius / Math::cos(float(Math::PI) / SEGMENTS);
+	mesh->set_top_radius(outer);
+	mesh->set_bottom_radius(outer);
+	mesh->set_height(depth);
+	material->set_shader_parameter("disc_radius", radius);
+	material->set_shader_parameter("half_depth", depth * 0.5f);
+	material->set_shader_parameter("hub_radius", hub_radius);
+	update_gizmos();
+}
+
+void SpinningMotion3D::_update_material() {
+	const int variant = shaded ? 1 : 0;
+	if (shaders[variant].is_null()) {
+		String code = "shader_type spatial;\nrender_mode blend_mix, cull_front, depth_draw_never, specular_disabled";
+		code += shaded ? ";\n" : ", unshaded;\n";
+		code += SPINNING_MOTION_SHADER;
+		shaders[variant].instantiate();
+		shaders[variant]->set_code(code);
+	}
+	material->set_shader(shaders[variant]);
+	material->set_shader_parameter("blade_color", blade_color);
+	material->set_shader_parameter("tip_color", tip_color);
+	material->set_shader_parameter("blade_width", blade_width);
+	material->set_shader_parameter("blade_count", blade_count);
+	material->set_shader_parameter("opacity", opacity);
+	material->set_shader_parameter("contrast", streak_strength * Math::lerp(1.0f, 0.3f, _speed_factor()));
+	material->set_shader_parameter("blur_amount", get_blur_amount());
+	material->set_shader_parameter("spin_direction", clockwise ? 1.0f : -1.0f);
+	_update_phase();
+}
+
+void SpinningMotion3D::_update_phase() {
+	material->set_shader_parameter("phase", phase);
+	material->set_shader_parameter("ghost_phase", ghost_phase);
+}
+
+void SpinningMotion3D::_update_processing() {
+	const bool preview = preview_in_editor || !Engine::get_singleton()->is_editor_hint();
+	set_process_internal(preview && is_inside_tree() && is_visible_in_tree());
+}
+
+void SpinningMotion3D::_advance(double p_delta) {
+	// The pattern turns at its own rate, counted in blades passing a second, so it
+	// always reads as fast and never seems to run backwards. More than 0.4 of a
+	// blade's spacing in one frame would.
+	const float spacing = float(Math::TAU) / blade_count;
+	const float step = MIN(spacing * Math::lerp(9.0f, 17.0f, _speed_factor()) * float(p_delta), spacing * 0.4f);
+	phase = Math::fposmod(phase + step, float(Math::TAU));
+	ghost_phase = Math::fposmod(ghost_phase - step * 0.23f, float(Math::TAU));
+	_update_phase();
+}
+
+void SpinningMotion3D::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE:
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			_update_processing();
+		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			set_process_internal(false);
+		} break;
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			_advance(get_process_delta_time());
+		} break;
+	}
+}
+
+void SpinningMotion3D::set_radius(float p_radius) {
+	radius = MAX(p_radius, 0.02f);
+	_update_shape();
+}
+
+float SpinningMotion3D::get_radius() const {
+	return radius;
+}
+
+void SpinningMotion3D::set_depth(float p_depth) {
+	depth = MAX(p_depth, 0.005f);
+	_update_shape();
+}
+
+float SpinningMotion3D::get_depth() const {
+	return depth;
+}
+
+void SpinningMotion3D::set_hub_radius(float p_radius) {
+	hub_radius = MAX(p_radius, 0.0f);
+	_update_shape();
+}
+
+float SpinningMotion3D::get_hub_radius() const {
+	return hub_radius;
+}
+
+void SpinningMotion3D::set_speed(float p_rpm) {
+	speed = CLAMP(p_rpm, float(MIN_SPEED_RPM), float(MAX_SPEED_RPM));
+	_update_material();
+}
+
+float SpinningMotion3D::get_speed() const {
+	return speed;
+}
+
+void SpinningMotion3D::set_clockwise(bool p_clockwise) {
+	clockwise = p_clockwise;
+	_update_material();
+}
+
+bool SpinningMotion3D::is_clockwise() const {
+	return clockwise;
+}
+
+void SpinningMotion3D::set_blade_count(int p_count) {
+	blade_count = CLAMP(p_count, 2, 16);
+	_update_material();
+}
+
+int SpinningMotion3D::get_blade_count() const {
+	return blade_count;
+}
+
+void SpinningMotion3D::set_blade_width(float p_width) {
+	blade_width = MAX(p_width, 0.005f);
+	_update_material();
+}
+
+float SpinningMotion3D::get_blade_width() const {
+	return blade_width;
+}
+
+void SpinningMotion3D::set_blade_color(const Color &p_color) {
+	blade_color = p_color;
+	_update_material();
+}
+
+Color SpinningMotion3D::get_blade_color() const {
+	return blade_color;
+}
+
+void SpinningMotion3D::set_tip_color(const Color &p_color) {
+	tip_color = p_color;
+	_update_material();
+}
+
+Color SpinningMotion3D::get_tip_color() const {
+	return tip_color;
+}
+
+void SpinningMotion3D::set_opacity(float p_opacity) {
+	opacity = CLAMP(p_opacity, 0.0f, 1.0f);
+	_update_material();
+}
+
+float SpinningMotion3D::get_opacity() const {
+	return opacity;
+}
+
+void SpinningMotion3D::set_streak_strength(float p_strength) {
+	streak_strength = CLAMP(p_strength, 0.0f, 1.0f);
+	_update_material();
+}
+
+float SpinningMotion3D::get_streak_strength() const {
+	return streak_strength;
+}
+
+void SpinningMotion3D::set_shaded(bool p_shaded) {
+	shaded = p_shaded;
+	_update_material();
+}
+
+bool SpinningMotion3D::is_shaded() const {
+	return shaded;
+}
+
+void SpinningMotion3D::set_preview_in_editor(bool p_preview) {
+	preview_in_editor = p_preview;
+	_update_processing();
+}
+
+bool SpinningMotion3D::is_preview_in_editor() const {
+	return preview_in_editor;
+}
+
+void SpinningMotion3D::set_layers(uint32_t p_layers) {
+	layers = p_layers;
+	disc->set_layer_mask(layers);
+}
+
+uint32_t SpinningMotion3D::get_layers() const {
+	return layers;
+}
+
+float SpinningMotion3D::get_phase() const {
+	return phase;
+}
+
+AABB SpinningMotion3D::get_disc_aabb() const {
+	return AABB(Vector3(-radius, -depth * 0.5f, -radius), Vector3(radius * 2.0f, depth, radius * 2.0f));
+}
+
+void SpinningMotion3D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_radius", "radius"), &SpinningMotion3D::set_radius);
+	ClassDB::bind_method(D_METHOD("get_radius"), &SpinningMotion3D::get_radius);
+	ClassDB::bind_method(D_METHOD("set_depth", "depth"), &SpinningMotion3D::set_depth);
+	ClassDB::bind_method(D_METHOD("get_depth"), &SpinningMotion3D::get_depth);
+	ClassDB::bind_method(D_METHOD("set_hub_radius", "hub_radius"), &SpinningMotion3D::set_hub_radius);
+	ClassDB::bind_method(D_METHOD("get_hub_radius"), &SpinningMotion3D::get_hub_radius);
+	ClassDB::bind_method(D_METHOD("set_speed", "rpm"), &SpinningMotion3D::set_speed);
+	ClassDB::bind_method(D_METHOD("get_speed"), &SpinningMotion3D::get_speed);
+	ClassDB::bind_method(D_METHOD("set_clockwise", "clockwise"), &SpinningMotion3D::set_clockwise);
+	ClassDB::bind_method(D_METHOD("is_clockwise"), &SpinningMotion3D::is_clockwise);
+	ClassDB::bind_method(D_METHOD("set_blade_count", "count"), &SpinningMotion3D::set_blade_count);
+	ClassDB::bind_method(D_METHOD("get_blade_count"), &SpinningMotion3D::get_blade_count);
+	ClassDB::bind_method(D_METHOD("set_blade_width", "width"), &SpinningMotion3D::set_blade_width);
+	ClassDB::bind_method(D_METHOD("get_blade_width"), &SpinningMotion3D::get_blade_width);
+	ClassDB::bind_method(D_METHOD("set_blade_color", "color"), &SpinningMotion3D::set_blade_color);
+	ClassDB::bind_method(D_METHOD("get_blade_color"), &SpinningMotion3D::get_blade_color);
+	ClassDB::bind_method(D_METHOD("set_tip_color", "color"), &SpinningMotion3D::set_tip_color);
+	ClassDB::bind_method(D_METHOD("get_tip_color"), &SpinningMotion3D::get_tip_color);
+	ClassDB::bind_method(D_METHOD("set_opacity", "opacity"), &SpinningMotion3D::set_opacity);
+	ClassDB::bind_method(D_METHOD("get_opacity"), &SpinningMotion3D::get_opacity);
+	ClassDB::bind_method(D_METHOD("set_streak_strength", "strength"), &SpinningMotion3D::set_streak_strength);
+	ClassDB::bind_method(D_METHOD("get_streak_strength"), &SpinningMotion3D::get_streak_strength);
+	ClassDB::bind_method(D_METHOD("set_shaded", "shaded"), &SpinningMotion3D::set_shaded);
+	ClassDB::bind_method(D_METHOD("is_shaded"), &SpinningMotion3D::is_shaded);
+	ClassDB::bind_method(D_METHOD("set_preview_in_editor", "preview"), &SpinningMotion3D::set_preview_in_editor);
+	ClassDB::bind_method(D_METHOD("is_preview_in_editor"), &SpinningMotion3D::is_preview_in_editor);
+	ClassDB::bind_method(D_METHOD("set_layers", "mask"), &SpinningMotion3D::set_layers);
+	ClassDB::bind_method(D_METHOD("get_layers"), &SpinningMotion3D::get_layers);
+	ClassDB::bind_method(D_METHOD("get_phase"), &SpinningMotion3D::get_phase);
+	ClassDB::bind_method(D_METHOD("get_blur_amount"), &SpinningMotion3D::get_blur_amount);
+
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "600,6000,10,suffix:RPM"), "set_speed", "get_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "clockwise"), "set_clockwise", "is_clockwise");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "preview_in_editor"), "set_preview_in_editor", "is_preview_in_editor");
+
+	ADD_GROUP("Shape", "");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius", PROPERTY_HINT_RANGE, "0.05,20,0.01,or_greater,suffix:m"), "set_radius", "get_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "depth", PROPERTY_HINT_RANGE, "0.005,2,0.005,or_greater,suffix:m"), "set_depth", "get_depth");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hub_radius", PROPERTY_HINT_RANGE, "0,5,0.01,or_greater,suffix:m"), "set_hub_radius", "get_hub_radius");
+
+	ADD_GROUP("Blades", "");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "blade_count", PROPERTY_HINT_RANGE, "2,16,1"), "set_blade_count", "get_blade_count");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "blade_width", PROPERTY_HINT_RANGE, "0.01,2,0.01,or_greater,suffix:m"), "set_blade_width", "get_blade_width");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "streak_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_streak_strength", "get_streak_strength");
+
+	ADD_GROUP("Look", "");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "blade_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_blade_color", "get_blade_color");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "tip_color"), "set_tip_color", "get_tip_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_opacity", "get_opacity");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shaded"), "set_shaded", "is_shaded");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layers", PROPERTY_HINT_LAYERS_3D_RENDER), "set_layers", "get_layers");
+
+	BIND_CONSTANT(MIN_SPEED_RPM);
+	BIND_CONSTANT(MAX_SPEED_RPM);
+}
+
+SpinningMotion3D::SpinningMotion3D() {
+	mesh.instantiate();
+	mesh->set_radial_segments(SEGMENTS);
+	mesh->set_rings(0);
+	material.instantiate();
+	mesh->set_material(material);
+
+	disc = memnew(MeshInstance3D);
+	disc->set_mesh(mesh);
+	disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	disc->set_gi_mode(GeometryInstance3D::GI_MODE_DISABLED);
+	add_child(disc, false, INTERNAL_MODE_BACK);
+
+	_update_material();
+	_update_shape();
+}

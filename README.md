@@ -132,6 +132,23 @@ picks Low, Medium or High; `mirror_reflections` adds True Reflection for real
 mirrored reflections at the price of a second render. Forward+, Mobile and
 Compatibility.
 
+**SpinningMotion3D.** A rotor spinning too fast to draw: hide a helicopter's or
+fan's blade meshes, put the node on the hub and set `radius`, `depth` and
+`speed` (600 to 6000 RPM; there is deliberately no slow). It draws a
+translucent disc with computed motion blur, faint blades and circular streaks
+that get smoother as the speed goes up, is correct from above, from the side and
+from inside, and costs one draw call. Forward+, Mobile and Compatibility.
+
+**Blood3D.** Squirts of blood for hits and wounds: drops spray out with gravity
+(direction, spread, speed, amount, size and lifetime are yours; one-shot,
+continuous and heartbeat pumping) and leave a stain wherever they strike a
+physics body. Drop your own splatter pictures into `stain_textures`; each stain
+takes one at random, turned, sized and drawn out along the drop's travel, with
+relief and a wet shine worked out from the picture. Drips pool, stains can fade
+after a while, a per-node and a per-scene cap keep it cheap, and they stay when
+the thing that bled is freed. Stains are decals in Forward+ and flat surface
+pieces in Mobile and Compatibility, which cannot show that many decals.
+
 **Rope3D.** Verlet simulated rope that can pin either end to any `Node3D`, drawn
 either as a generated tube or as a mesh instanced per segment.
 

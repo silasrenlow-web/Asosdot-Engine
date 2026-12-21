@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Blood3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Squirts blood that flies, falls and stains whatever it hits.
+	</brief_description>
+	<description>
+		Sprays drops along [member direction] that fly under [member gravity] and leave a stain where they hit a physics body. Add your own splatter pictures to [member stain_textures]; each stain takes one at random, turned and sized at random, and drawn out along the drop's travel if it came in at a flat angle. Stains get relief and a wet shine worked out from the picture's alpha. Pictures with a transparent background work; keep them 1024 pixels or smaller, since they join the decal atlas.
+		Use [method squirt] for a single hit, or turn [member one_shot] off and [member emitting] on for a wound that keeps bleeding ([member pulse_rate] makes it pump). [method add_stain] places a stain directly, to dress a scene.
+		Drops and stains belong to the scene, not to this node, so they stay when whatever was bleeding is freed, and go with the scene. A stain on something that can move (any [PhysicsBody3D] but a [StaticBody3D]) moves with it.
+		Stains are [Decal]s in the Forward+ renderer. Mobile draws at most 8 decals on one mesh and Compatibility draws none, so there they are flat pieces laid on the surface instead; see [member stain_mode].
+		Surfaces need a collision shape to be hit.
+		[codeblock]
+		# A shot hits something: spray back towards the gun.
+		$Blood3D.global_position = hit_position
+		$Blood3D.look_at(hit_position + hit_normal)
+		$Blood3D.direction = Vector3(0, 0, -1)
+		$Blood3D.squirt()
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_stain">
+			<return type="Dictionary" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="normal" type="Vector3" />
+			<param index="2" name="size" type="float" default="0.0" />
+			<param index="3" name="texture" type="Texture2D" default="null" />
+			<description>
+				Places a stain at [param position] on a surface facing [param normal], both in global coordinates. A [param size] of [code]0[/code] uses [member stain_size], and no [param texture] picks one of [member stain_textures]. Returns the stain as in [method get_stains], or an empty dictionary if none was made. Call it deferred from [method Node._ready].
+			</description>
+		</method>
+		<method name="clear_all_stains" qualifiers="static">
+			<return type="void" />
+			<description>
+				Removes the drops and stains of every [Blood3D] at once.
+			</description>
+		</method>
+		<method name="clear_stains">
+			<return type="void" />
+			<description>
+				Removes this node's drops and stains, and stops a squirt that is under way.
+			</description>
+		</method>
+		<method name="get_drop_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many of this node's drops are in flight.
+			</description>
+		</method>
+		<method name="get_stain_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many stains of this node are on show, not counting those fading out.
+			</description>
+		</method>
+		<method name="get_stains" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				This node's stains, oldest first. Each has [code]position[/code] and [code]normal[/code] ([Vector3], global), [code]size[/code] ([float]), [code]texture[/code] ([Texture2D]) and [code]node[/code] (the [Decal] or [MeshInstance3D] that draws it).
+			</description>
+		</method>
+		<method name="restart">
+			<return type="void" />
+			<description>
+				Clears this node's drops and stains, then squirts.
+			</description>
+		</method>
+		<method name="squirt">
+			<return type="void" />
+			<description>
+				Sprays [member amount] drops over [member burst_time].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amount" type="int" setter="set_amount" getter="get_amount" default="60">
+			Drops in one squirt.
+		</member>
+		<member name="burst_time" type="float" setter="set_burst_time" getter="get_burst_time" default="0.2">
+			Seconds one squirt takes to come out. [code]0[/code] sends every drop at once.
+		</member>
+		<member name="clear_button" type="Callable" setter="" getter="_get_clear_button" default="Callable()">
+			Inspector button that runs [method clear_stains].
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="1">
+			Physics layers the drops hit.
+		</member>
+		<member name="direction" type="Vector3" setter="set_direction" getter="get_direction" default="Vector3(0, 0.35, -1)">
+			The way the drops leave, in the node's own space.
+		</member>
+		<member name="drag" type="float" setter="set_drag" getter="get_drag" default="0.3">
+			How fast the air slows the drops.
+		</member>
+		<member name="drop_color" type="Color" setter="set_drop_color" getter="get_drop_color" default="Color(0.3, 0.004, 0.008, 1)">
+			Color of the drops in flight.
+		</member>
+		<member name="drop_roughness" type="float" setter="set_drop_roughness" getter="get_drop_roughness" default="0.12">
+			Roughness of the drops in flight. Low is wet.
+		</member>
+		<member name="drop_size" type="float" setter="set_drop_size" getter="get_drop_size" default="0.018">
+			Width of an average drop in meters.
+		</member>
+		<member name="emission_radius" type="float" setter="set_emission_radius" getter="get_emission_radius" default="0.02">
+			Drops start within this distance of the node.
+		</member>
+		<member name="emitting" type="bool" setter="set_emitting" getter="is_emitting" default="false">
+			With [member one_shot], setting it squirts once and it turns itself off. Without, the node bleeds until it is turned off.
+		</member>
+		<member name="gravity" type="Vector3" setter="set_gravity" getter="get_gravity" default="Vector3(0, -9.8, 0)">
+			Pull on the drops, in global space.
+		</member>
+		<member name="ignore_parent_bodies" type="bool" setter="set_ignore_parent_bodies" getter="is_ignoring_parent_bodies" default="true">
+			Drops pass through the physics bodies this node is inside of, such as the character that is bleeding.
+		</member>
+		<member name="lifetime" type="float" setter="set_lifetime" getter="get_lifetime" default="3.0">
+			Seconds a drop flies before it is dropped without a stain.
+		</member>
+		<member name="max_stains" type="int" setter="set_max_stains" getter="get_max_stains" default="128">
+			Most stains this node keeps; older ones fade out. The project setting [member ProjectSettings.rendering/blood/max_stains] caps all stains of a scene together.
+		</member>
+		<member name="one_shot" type="bool" setter="set_one_shot" getter="is_one_shot" default="true">
+			Whether [member emitting] squirts once or keeps going.
+		</member>
+		<member name="preview_in_editor" type="bool" setter="set_preview_in_editor" getter="is_preview_in_editor" default="false">
+			Whether [member emitting] also bleeds in the editor. The Squirt button works either way.
+		</member>
+		<member name="pulse_rate" type="float" setter="set_pulse_rate" getter="get_pulse_rate" default="0.0">
+			Heartbeats a second while bleeding continuously. [code]0[/code] is a steady flow.
+		</member>
+		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="40.0">
+			Drops a second while bleeding continuously.
+		</member>
+		<member name="size_randomness" type="float" setter="set_size_randomness" getter="get_size_randomness" default="0.6">
+			How much drop sizes differ: mostly small ones with a few large.
+		</member>
+		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="3.0">
+			Speed the drops leave at, in meters per second.
+		</member>
+		<member name="speed_randomness" type="float" setter="set_speed_randomness" getter="get_speed_randomness" default="0.35">
+			Drops leave at down to this much below [member speed].
+		</member>
+		<member name="spread" type="float" setter="set_spread" getter="get_spread" default="18.0">
+			Half angle of the spray cone in degrees.
+		</member>
+		<member name="squirt_button" type="Callable" setter="" getter="_get_squirt_button" default="Callable()">
+			Inspector button that runs [method squirt], to try it in the editor. Stains made there are never saved.
+		</member>
+		<member name="stain_bump" type="float" setter="set_stain_bump" getter="get_stain_bump" default="1.0">
+			How raised stains look.
+		</member>
+		<member name="stain_chance" type="float" setter="set_stain_chance" getter="get_stain_chance" default="1.0">
+			Part of the drops that leave a stain.
+		</member>
+		<member name="stain_color" type="Color" setter="set_stain_color" getter="get_stain_color" default="Color(0.55, 0.32, 0.32, 1)">
+			Multiplies the stain pictures. The default darkens them to dried-edge red; use white to show them as they are.
+		</member>
+		<member name="stain_cull_mask" type="int" setter="set_stain_cull_mask" getter="get_stain_cull_mask" default="1048575">
+			Render layers stain decals are painted on (see [member Decal.cull_mask]).
+		</member>
+		<member name="stain_depth" type="float" setter="set_stain_depth" getter="get_stain_depth" default="0.12">
+			How deep a stain decal reaches. Keep it below the thickness of your walls.
+		</member>
+		<member name="stain_fade_time" type="float" setter="set_stain_fade_time" getter="get_stain_fade_time" default="2.0">
+			Seconds a stain takes to fade once its [member stain_lifetime] is over.
+		</member>
+		<member name="stain_lifetime" type="float" setter="set_stain_lifetime" getter="get_stain_lifetime" default="0.0">
+			Seconds a stain lasts. [code]0[/code] keeps it until [member max_stains] pushes it out.
+		</member>
+		<member name="stain_mode" type="int" setter="set_stain_mode" getter="get_stain_mode" enum="Blood3D.StainMode" default="0">
+			What stains are made of.
+		</member>
+		<member name="stain_pool_distance" type="float" setter="set_stain_pool_distance" getter="get_stain_pool_distance" default="0.04">
+			A drop landing this close to a stain makes that stain grow instead of adding one, so a dripping wound leaves a pool. [code]0[/code] turns this off.
+		</member>
+		<member name="stain_size" type="float" setter="set_stain_size" getter="get_stain_size" default="0.16">
+			Width of the stain of an average drop, in meters. A picture's empty margin counts, so cropped pictures give the size you ask for.
+		</member>
+		<member name="stain_size_randomness" type="float" setter="set_stain_size_randomness" getter="get_stain_size_randomness" default="0.5">
+			How much stain sizes differ.
+		</member>
+		<member name="stain_textures" type="Texture2D[]" setter="set_stain_textures" getter="get_stain_textures" default="[]">
+			Splatter pictures with a transparent background, one picked at random per stain.
+		</member>
+		<member name="stain_wetness" type="float" setter="set_stain_wetness" getter="get_stain_wetness" default="0.8">
+			How glossy stains are.
+		</member>
+		<member name="streak" type="float" setter="set_streak" getter="get_streak" default="0.022">
+			Drops in flight are drawn out over this many seconds of their travel.
+		</member>
+	</members>
+	<signals>
+		<signal name="drop_landed">
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="normal" type="Vector3" />
+			<param index="2" name="collider" type="Object" />
+			<description>
+				A drop hit something. Useful for splash sounds; many drops can land in one frame.
+			</description>
+		</signal>
+		<signal name="squirt_finished">
+			<description>
+				The last drop of a squirt has left.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="STAIN_AUTO" value="0" enum="StainMode">
+			[constant STAIN_DECAL] in Forward+, [constant STAIN_SURFACE] elsewhere.
+		</constant>
+		<constant name="STAIN_DECAL" value="1" enum="StainMode">
+			[Decal]s, which wrap over bumps and corners.
+		</constant>
+		<constant name="STAIN_SURFACE" value="2" enum="StainMode">
+			Flat pieces on the surface, made smaller where they would hang over an edge. No per-mesh limit.
+		</constant>
+	</constants>
+</class>

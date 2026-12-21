@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SpinningMotion3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A rotor spinning too fast to draw: a translucent, motion-blurred disc.
+	</brief_description>
+	<description>
+		Fakes the look of a fast-spinning helicopter rotor, fan or turbine, where turning the real mesh would alias or is not possible. Hide the blade meshes, put this node on the hub and set [member radius] to the length of a blade. The disc lies in the node's XZ plane and turns around its Y axis; rotate the node for a tail rotor.
+		The disc is a volume [member depth] thick, so it stays visible when seen from the side. The motion blur is computed, not sampled, so it never shimmers: a faster rotor smears its blades over more of the circle and looks smoother and softer. The pattern turns at its own readable rate rather than at [member speed], which no screen can show without it seeming to run backwards.
+		[b]There is no slow.[/b] [member speed] cannot go below [constant MIN_SPEED_RPM] (ten turns a second): any slower and the eye follows single blades, which a blurred disc cannot fake. To spin a rotor up or down, fade from the real blade meshes instead.
+		It is drawn with an ordinary transparent shader and works in every renderer. It casts no shadow.
+		[codeblock]
+		# A helicopter's main and tail rotor.
+		$MainRotor.radius = 5.2
+		$MainRotor.speed = 2400.0
+		$TailRotor.radius = 0.9
+		$TailRotor.rotation_degrees.z = 90.0
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_blur_amount" qualifiers="const">
+			<return type="float" />
+			<description>
+				How much of the space between two blades the motion blur covers, from [code]0.0[/code] to [code]1.0[/code]. It follows [member speed].
+			</description>
+		</method>
+		<method name="get_phase" qualifiers="const">
+			<return type="float" />
+			<description>
+				How far the drawn pattern has turned, in radians. This is not the angle of a real blade.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="blade_color" type="Color" setter="set_blade_color" getter="get_blade_color" default="Color(0.13, 0.13, 0.14, 1)">
+			Color of the blades the disc stands for.
+		</member>
+		<member name="blade_count" type="int" setter="set_blade_count" getter="get_blade_count" default="4">
+			Number of blades.
+		</member>
+		<member name="blade_width" type="float" setter="set_blade_width" getter="get_blade_width" default="0.3">
+			Width of one blade in meters.
+		</member>
+		<member name="clockwise" type="bool" setter="set_clockwise" getter="is_clockwise" default="false">
+			The way it turns, seen from the side the node's Y axis points to.
+		</member>
+		<member name="depth" type="float" setter="set_depth" getter="get_depth" default="0.15">
+			Thickness of the spinning volume in meters.
+		</member>
+		<member name="hub_radius" type="float" setter="set_hub_radius" getter="get_hub_radius" default="0.25">
+			Empty middle around the hub, in meters.
+		</member>
+		<member name="layers" type="int" setter="set_layers" getter="get_layers" default="1">
+			Render layers of the disc.
+		</member>
+		<member name="opacity" type="float" setter="set_opacity" getter="get_opacity" default="0.45">
+			How solid the disc is.
+		</member>
+		<member name="preview_in_editor" type="bool" setter="set_preview_in_editor" getter="is_preview_in_editor" default="true">
+			Whether the disc turns in the editor. The editor redraws all the time while it does.
+		</member>
+		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="3.0">
+			Radius of the disc in meters.
+		</member>
+		<member name="shaded" type="bool" setter="set_shaded" getter="is_shaded" default="true">
+			Whether lights and shadows fall on the disc. If [code]false[/code] it shows its colors as they are.
+		</member>
+		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1500.0">
+			Turns per minute, from [constant MIN_SPEED_RPM] to [constant MAX_SPEED_RPM]. Faster is smoother and shows less of the blades.
+		</member>
+		<member name="streak_strength" type="float" setter="set_streak_strength" getter="get_streak_strength" default="0.6">
+			How much the blades and the circular streaks show. [code]0.0[/code] is an even disc.
+		</member>
+		<member name="tip_color" type="Color" setter="set_tip_color" getter="get_tip_color" default="Color(0.85, 0.7, 0.2, 0.4)">
+			Ring drawn by painted blade tips. Its alpha is how much it shows.
+		</member>
+	</members>
+	<constants>
+		<constant name="MIN_SPEED_RPM" value="600">
+			The slowest [member speed].
+		</constant>
+		<constant name="MAX_SPEED_RPM" value="6000">
+			The fastest [member speed].
+		</constant>
+	</constants>
+</class>
