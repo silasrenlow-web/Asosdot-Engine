@@ -46,6 +46,8 @@ uniform float opacity;
 uniform float contrast;
 // 0 when the model's own blades are drawn: then the disc is only a haze.
 uniform float disc_blades;
+// Fades the whole disc while the rotor winds up or down.
+uniform float presence;
 // Part of the space between two blades that the exposure smears them over.
 uniform float blur_amount;
 uniform int blade_count;
@@ -205,7 +207,7 @@ void fragment() {
 	alpha *= 1.0 - smoothstep(0.55, 1.0, abs(mid.y) / half_depth);
 
 	ALBEDO = mix(blade_color.rgb, tip_color.rgb, tip);
-	ALPHA = alpha;
+	ALPHA = alpha * presence;
 	ROUGHNESS = 0.6;
 
 	vec4 view_mid = VIEW_MATRIX * MODEL_MATRIX * vec4(mid, 1.0);

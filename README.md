@@ -138,8 +138,10 @@ RPM; there is deliberately no slow). Point `blade_source` at the model and its
 own blades are motion blurred, paint and all, even when they share meshes with
 the airframe; nothing in the model is changed. Without it, hide the blade meshes
 and the node draws a translucent disc with computed motion blur, faint blades
-and circular streaks that get smoother as the speed goes up. Forward+, Mobile
-and Compatibility.
+and circular streaks that get smoother as the speed goes up. Switch `active`
+off and it winds down, the smear giving way to the real blades turning slower
+until they rest where the model has them; on, and it spins back up. Forward+,
+Mobile and Compatibility.
 
 **Blood3D.** Squirts of blood for hits and wounds: drops spray out with gravity
 (direction, spread, speed, amount, size and lifetime are yours; one-shot,

@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "scene/resources/mesh.h"
 
+class MeshInstance3D;
 class MultiMeshInstance3D;
 class Node;
 class Node3D;
@@ -45,6 +46,8 @@ class SpinningBlades {
 	// The meshes this rotor took blades from.
 	LocalVector<ObjectID> sources;
 	MultiMeshInstance3D *ghosts = nullptr;
+	// The blades with their own materials, for when they turn slowly or not at all.
+	MeshInstance3D *solid = nullptr;
 	int triangle_count = 0;
 
 	static void _apply_overrides(Node *p_mesh_instance);
@@ -61,6 +64,8 @@ public:
 		float direction = -1.0f;
 		bool shaded = true;
 		uint32_t layers = 1;
+		// 0 at rest, 1 at full speed.
+		float spool = 1.0f;
 	};
 
 	// Takes the blades out of every MeshInstance3D at and under p_source.

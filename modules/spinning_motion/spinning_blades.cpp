@@ -47,6 +47,8 @@ static constexpr float WELD = 0.005f;
 // Loose parts of a rotor (tips, trim tabs, the head) within this of a blade turn
 // with it.
 static constexpr float TOUCH = 0.12f;
+// Spin amount under which the blades are drawn whole.
+static constexpr float SOLID_BELOW = 0.3f;
 
 // Indexed by shaded (1) and two-sided (2).
 static Ref<Shader> ghost_shaders[4];
@@ -306,7 +308,9 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 	struct Spun {
 		PackedVector3Array vertices;
 		PackedVector3Array normals;
+		PackedFloat32Array tangents;
 		PackedVector2Array uvs;
+		PackedColorArray colors;
 	};
 	HashMap<Ref<Material>, Spun> spun;
 	for (uint32_t m = 0; m < mesh_instances.size(); m++) {
@@ -321,7 +325,8 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 			continue;
 		}
 		const Ref<Mesh> mesh = mesh_instance->get_mesh();
-		const Basis normal_basis = (to_owner * mesh_instance->get_global_transform()).basis.inverse().transposed();
+		const Basis mesh_basis = (to_owner * mesh_instance->get_global_transform()).basis;
+		const Basis normal_basis = mesh_basis.inverse().transposed();
 		LocalVector<Vector<uint8_t>> taken;
 		taken.resize(mesh->get_surface_count());
 		for (int s = 0; s < mesh->get_surface_count(); s++) {
@@ -331,6 +336,8 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 			}
 			const PackedVector3Array normals = surface.arrays[Mesh::ARRAY_NORMAL];
 			const PackedVector2Array uvs = surface.arrays[Mesh::ARRAY_TEX_UV];
+			const PackedFloat32Array tangents = surface.arrays[Mesh::ARRAY_TANGENT];
+			const PackedColorArray colors = surface.arrays[Mesh::ARRAY_COLOR];
 			const int32_t *indices = surface.indices.ptr();
 			taken[s].resize_initialized(surface.indices.size() / 3);
 			Spun *to = nullptr;
@@ -346,6 +353,13 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 					to->vertices.push_back(surface.positions[i]);
 					to->normals.push_back(normals.size() > i ? normal_basis.xform(normals[i]).normalized() : Vector3(0, 1, 0));
 					to->uvs.push_back(uvs.size() > i ? uvs[i] : Vector2());
+					to->colors.push_back(colors.size() > i ? colors[i] : Color(1, 1, 1));
+					const bool has_tangent = tangents.size() >= (i + 1) * 4;
+					const Vector3 tangent = has_tangent ? mesh_basis.xform(Vector3(tangents[i * 4], tangents[i * 4 + 1], tangents[i * 4 + 2])).normalized() : Vector3(1, 0, 0);
+					to->tangents.push_back(tangent.x);
+					to->tangents.push_back(tangent.y);
+					to->tangents.push_back(tangent.z);
+					to->tangents.push_back(has_tangent ? tangents[i * 4 + 3] : 1.0f);
 				}
 				taken[s].write[t / 3] = 1;
 				triangle_count++;
@@ -362,13 +376,23 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 
 	Ref<ArrayMesh> blade_mesh;
 	blade_mesh.instantiate();
+	LocalVector<Ref<Material>> originals;
 	for (const KeyValue<Ref<Material>, Spun> &group : spun) {
 		Array arrays;
 		arrays.resize(Mesh::ARRAY_MAX);
 		arrays[Mesh::ARRAY_VERTEX] = group.value.vertices;
 		arrays[Mesh::ARRAY_NORMAL] = group.value.normals;
+		arrays[Mesh::ARRAY_TANGENT] = group.value.tangents;
 		arrays[Mesh::ARRAY_TEX_UV] = group.value.uvs;
+		arrays[Mesh::ARRAY_COLOR] = group.value.colors;
 		blade_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		Ref<Material> original = group.key;
+		if (original.is_null()) {
+			Ref<StandardMaterial3D> plain;
+			plain.instantiate();
+			original = plain;
+		}
+		originals.push_back(original);
 
 		// Only what a BaseMaterial3D says about its color carries over.
 		Ref<ShaderMaterial> ghost;
@@ -399,6 +423,14 @@ void SpinningBlades::build(Node3D *p_owner, Node *p_source, float p_radius, floa
 	ghosts->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	ghosts->set_gi_mode(GeometryInstance3D::GI_MODE_DISABLED);
 	p_owner->add_child(ghosts, false, Node::INTERNAL_MODE_BACK);
+
+	solid = memnew(MeshInstance3D);
+	solid->set_mesh(blade_mesh);
+	for (uint32_t s = 0; s < originals.size(); s++) {
+		solid->set_surface_override_material(s, originals[s]);
+	}
+	solid->set_visible(false);
+	p_owner->add_child(solid, false, Node::INTERNAL_MODE_BACK);
 }
 
 void SpinningBlades::set_look(const Look &p_look) {
@@ -406,6 +438,11 @@ void SpinningBlades::set_look(const Look &p_look) {
 		return;
 	}
 	ghosts->set_layer_mask(p_look.layers);
+	solid->set_layer_mask(p_look.layers);
+	// Slow enough to draw them whole; faster, only their smear.
+	const bool whole = p_look.spool < SOLID_BELOW;
+	ghosts->set_visible(p_look.spool > 0.0f);
+	solid->set_visible(whole);
 	const Ref<MultiMesh> multimesh = ghosts->get_multimesh();
 	const Ref<Mesh> mesh = multimesh->get_mesh();
 	for (int s = 0; s < mesh->get_surface_count(); s++) {
@@ -420,7 +457,9 @@ void SpinningBlades::set_look(const Look &p_look) {
 			ghost_shaders[variant].instantiate();
 			ghost_shaders[variant]->set_code(code);
 		}
-		material->set_shader(ghost_shaders[variant]);
+		if (material->get_shader() != ghost_shaders[variant]) {
+			material->set_shader(ghost_shaders[variant]);
+		}
 	}
 
 	// Copy 0 is the oldest and drawn first; the last is where the blades are now.
@@ -432,9 +471,11 @@ void SpinningBlades::set_look(const Look &p_look) {
 		const float age = 1.0f - float(i) / (count - 1);
 		const float angle = p_look.direction * p_look.sweep * age;
 		multimesh->set_instance_transform(i, Transform3D(Basis(Vector3(0, 1, 0), angle), Vector3()));
-		float alpha = p_look.opacity * 5.0f / count * (1.0f - 0.75f * age);
+		float alpha = p_look.opacity * 5.0f / count * (1.0f - 0.75f * age) * Math::smoothstep(0.0f, 0.6f, p_look.spool);
 		if (i == count - 1) {
-			alpha = MAX(alpha, p_look.sharpness);
+			// Takes over from the whole blades as solid as they were.
+			const float front = Math::lerp(1.0f, p_look.sharpness, Math::smoothstep(SOLID_BELOW, 0.8f, p_look.spool));
+			alpha = whole ? 0.0f : MAX(alpha, front);
 		}
 		multimesh->set_instance_custom_data(i, Color(CLAMP(alpha, 0.0f, 1.0f), 0, 0, 0));
 	}
@@ -443,6 +484,7 @@ void SpinningBlades::set_look(const Look &p_look) {
 void SpinningBlades::set_turn(float p_angle) {
 	if (ghosts) {
 		ghosts->set_rotation(Vector3(0, p_angle, 0));
+		solid->set_rotation(Vector3(0, p_angle, 0));
 	}
 }
 
@@ -457,6 +499,8 @@ void SpinningBlades::clear() {
 	if (ghosts) {
 		ghosts->queue_free();
 		ghosts = nullptr;
+		solid->queue_free();
+		solid = nullptr;
 	}
 	triangle_count = 0;
 }

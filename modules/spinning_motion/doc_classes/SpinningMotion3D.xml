@@ -6,7 +6,8 @@
 	<description>
 		Fakes the look of a fast-spinning helicopter rotor, fan or turbine, where turning the real mesh would alias or is not possible. Put this node on the hub and set [member radius] to the length of a blade. Then either point [member blade_source] at the model, to blur its real blades, or hide the blade meshes and let the disc draw its own. The disc lies in the node's XZ plane and turns around its Y axis; rotate the node for a tail rotor.
 		The disc is a volume [member depth] thick, so it stays visible when seen from the side. The motion blur is computed, not sampled, so it never shimmers: a faster rotor smears its blades over more of the circle and looks smoother and softer. The pattern turns at its own readable rate rather than at [member speed], which no screen can show without it seeming to run backwards.
-		[b]There is no slow.[/b] [member speed] cannot go below [constant MIN_SPEED_RPM] (ten turns a second): any slower and the eye follows single blades, which a blurred disc cannot fake. To spin a rotor up or down, fade from the real blade meshes instead.
+		[b]There is no slow.[/b] [member speed] cannot go below [constant MIN_SPEED_RPM] (ten turns a second): any slower and the eye follows single blades, which a blurred disc cannot fake. To start or stop a rotor, use [member active].
+		[b]Switching off and on.[/b] Setting [member active] to [code]false[/code] winds the rotor down over [member spin_down_time]: the smear shortens, the real blades come into view, turn ever slower and stop exactly where the model has them. [code]true[/code] spins it up again over [member spin_up_time]. This needs [member blade_source]; without it the disc only slows and fades away. Slow turning shows real geometry, which is why it can pass through speeds that [member speed] does not allow. The blades cast shadows only while slow or still.
 		[b]Real blades.[/b] With [member blade_source] set, the geometry that lies wholly inside the spinning volume and runs from its inner half to its outer half is taken out of the model's meshes and drawn as [member blur_samples] faint copies along the arc it sweeps, keeping its shape, color texture and paint. Blades mixed into one mesh with the airframe are fine, as long as they are not welded to it; parts touching a blade, such as tips and the rotor head, turn with it. A little droop below the volume is allowed for (5% of [member radius]). Nothing in the model is changed: hide this node, or clear the property, and the blades are back. The disc then only adds a faint haze. The copies take a [BaseMaterial3D]'s color, albedo texture, roughness and metallic and are lit per vertex. Skinned meshes and meshes with blend shapes are left alone.
 		The disc is an ordinary transparent shader and works in every renderer. Neither it nor the copies cast a shadow.
 		[codeblock]
@@ -16,6 +17,10 @@
 		$MainRotor.speed = 2400.0
 		$TailRotor.radius = 0.9
 		$TailRotor.rotation_degrees.z = 90.0
+
+		# Shut the engine down.
+		$MainRotor.active = false
+		await $MainRotor.stopped
 		[/codeblock]
 	</description>
 	<tutorials>
@@ -39,6 +44,12 @@
 				How far the drawn pattern has turned, in radians. This is not the angle of a real blade.
 			</description>
 		</method>
+		<method name="get_spin_amount" qualifiers="const">
+			<return type="float" />
+			<description>
+				How far up to speed the rotor is: [code]0.0[/code] at rest, [code]1.0[/code] at full speed. Useful for the engine's sound.
+			</description>
+		</method>
 		<method name="refresh_blades">
 			<return type="void" />
 			<description>
@@ -47,6 +58,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="active" type="bool" setter="set_active" getter="is_active" default="true">
+			Whether the rotor runs. Changing it winds up or down smoothly. A scene saved with it off starts at rest.
+		</member>
 		<member name="blade_color" type="Color" setter="set_blade_color" getter="get_blade_color" default="Color(0.13, 0.13, 0.14, 1)">
 			Color of the blades the disc stands for.
 		</member>
@@ -101,6 +115,12 @@
 		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1500.0">
 			Turns per minute, from [constant MIN_SPEED_RPM] to [constant MAX_SPEED_RPM]. Faster is smoother and shows less of the blades.
 		</member>
+		<member name="spin_down_time" type="float" setter="set_spin_down_time" getter="get_spin_down_time" default="5.0">
+			Seconds from full speed to rest. The stop may take a moment longer to reach the model's own blade position. [code]0[/code] stops at once.
+		</member>
+		<member name="spin_up_time" type="float" setter="set_spin_up_time" getter="get_spin_up_time" default="3.0">
+			Seconds from rest to full speed. [code]0[/code] starts at once.
+		</member>
 		<member name="streak_strength" type="float" setter="set_streak_strength" getter="get_streak_strength" default="0.6">
 			How much the blades and the circular streaks show. [code]0.0[/code] is an even disc.
 		</member>
@@ -108,6 +128,18 @@
 			Ring drawn by painted blade tips. Its alpha is how much it shows.
 		</member>
 	</members>
+	<signals>
+		<signal name="spun_up">
+			<description>
+				The rotor reached full speed after [member active] was set to [code]true[/code].
+			</description>
+		</signal>
+		<signal name="stopped">
+			<description>
+				The rotor came to rest after [member active] was set to [code]false[/code].
+			</description>
+		</signal>
+	</signals>
 	<constants>
 		<constant name="MIN_SPEED_RPM" value="600">
 			The slowest [member speed].

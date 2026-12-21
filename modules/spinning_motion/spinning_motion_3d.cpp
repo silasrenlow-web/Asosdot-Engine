@@ -100,7 +100,29 @@ void SpinningMotion3D::_update_phase() {
 
 void SpinningMotion3D::_update_processing() {
 	const bool preview = preview_in_editor || !Engine::get_singleton()->is_editor_hint();
-	set_process_internal(preview && is_inside_tree() && is_visible_in_tree());
+	set_process_internal(preview && is_inside_tree() && is_visible_in_tree() && (active || spool > 0.0f));
+}
+
+void SpinningMotion3D::_apply_spool() {
+	material->set_shader_parameter("presence", Math::smoothstep(0.15f, 1.0f, spool));
+	disc->set_visible(spool > 0.0f);
+	_update_blades();
+	_update_phase();
+}
+
+void SpinningMotion3D::_settle() {
+	winding_down = false;
+	spool = active ? 1.0f : 0.0f;
+	if (!active) {
+		phase = 0.0f;
+	}
+	_apply_spool();
+}
+
+// Radians a second the pattern turns at full speed: counted in blades passing a
+// second, so it always reads as fast and never seems to run backwards.
+float SpinningMotion3D::_full_rate() const {
+	return float(Math::TAU) / blade_count * Math::lerp(9.0f, 17.0f, _speed_factor());
 }
 
 void SpinningMotion3D::_queue_blades() {
@@ -120,8 +142,7 @@ void SpinningMotion3D::_build_blades() {
 	Node *source = blade_source.is_empty() || !is_visible() ? nullptr : get_node_or_null(blade_source);
 	blades.build(this, source, radius, depth, hub_radius);
 	material->set_shader_parameter("disc_blades", blades.has_blades() ? 0.0f : 1.0f);
-	_update_blades();
-	_update_phase();
+	_apply_spool();
 	update_configuration_warnings();
 }
 
@@ -129,7 +150,9 @@ void SpinningMotion3D::_update_blades() {
 	SpinningBlades::Look look;
 	look.blade_count = blade_count;
 	look.samples = blur_samples;
-	look.sweep = get_blur_amount() * blade_smear * float(Math::TAU) / blade_count;
+	// The smear is as long as the way covered during the exposure.
+	look.sweep = get_blur_amount() * blade_smear * float(Math::TAU) / blade_count * spool * spool;
+	look.spool = spool;
 	look.opacity = blade_opacity;
 	look.sharpness = blade_sharpness;
 	// The trail lies behind the way it turns.
@@ -140,19 +163,108 @@ void SpinningMotion3D::_update_blades() {
 }
 
 void SpinningMotion3D::_advance(double p_delta) {
-	// The pattern turns at its own rate, counted in blades passing a second, so it
-	// always reads as fast and never seems to run backwards. More than 0.4 of a
-	// blade's spacing in one frame would.
+	const float delta = float(p_delta);
 	const float spacing = float(Math::TAU) / blade_count;
-	const float step = MIN(spacing * Math::lerp(9.0f, 17.0f, _speed_factor()) * float(p_delta), spacing * 0.4f);
-	phase = Math::fposmod(phase + step, float(Math::TAU));
+	const float before = spool;
+	float step = 0.0f;
+	if (active) {
+		winding_down = false;
+		spool = MIN(1.0f, spool + delta / MAX(spin_up_time, 0.001f));
+		// More than 0.4 of a blade's spacing in one frame would seem to run backwards.
+		step = MIN(_full_rate() * spool * delta, spacing * 0.4f);
+		phase = Math::fposmod(phase + step, float(Math::TAU));
+	} else if (winding_down) {
+		// Slowing evenly: it covers the planned way and stops exactly at rest.
+		wind_time += delta;
+		const float u = MIN(wind_time / wind_duration, 1.0f);
+		const float next = Math::fposmod(Math::lerp(wind_from_phase, wind_to_phase, u * (2.0f - u)), float(Math::TAU));
+		step = Math::fposmod(next - phase, float(Math::TAU));
+		phase = next;
+		spool = wind_from_spool * (1.0f - u);
+		if (u >= 1.0f) {
+			spool = 0.0f;
+			phase = 0.0f;
+			winding_down = false;
+		}
+	}
 	ghost_phase = Math::fposmod(ghost_phase - step * 0.23f, float(Math::TAU));
-	_update_phase();
+
+	if (spool != before) {
+		_apply_spool();
+		_update_processing();
+		if (spool >= 1.0f) {
+			emit_signal(SNAME("spun_up"));
+		} else if (spool <= 0.0f) {
+			emit_signal(SNAME("stopped"));
+		}
+	} else {
+		_update_phase();
+	}
+}
+
+void SpinningMotion3D::set_active(bool p_active) {
+	if (active == p_active) {
+		return;
+	}
+	active = p_active;
+	// Nothing to watch: in a scene being loaded, or in the editor without preview.
+	const bool shown = is_inside_tree() && (preview_in_editor || !Engine::get_singleton()->is_editor_hint());
+	const float time = active ? spin_up_time : spin_down_time;
+	if (!shown || time <= 0.0f || (!active && spool < 0.02f)) {
+		_settle();
+		_update_processing();
+		if (is_inside_tree()) {
+			emit_signal(active ? SNAME("spun_up") : SNAME("stopped"));
+		}
+		return;
+	}
+	winding_down = !active;
+	if (winding_down) {
+		const float rate = _full_rate() * spool;
+		const float way = rate * spin_down_time * spool * 0.5f;
+		// On to the next full turn, where the blades are as the model has them.
+		wind_from_phase = phase;
+		wind_to_phase = Math::ceil((phase + way) / float(Math::TAU)) * float(Math::TAU);
+		if (wind_to_phase - wind_from_phase < 0.001f) {
+			wind_to_phase += float(Math::TAU);
+		}
+		wind_from_spool = spool;
+		wind_duration = 2.0f * (wind_to_phase - wind_from_phase) / rate;
+		wind_time = 0.0f;
+	}
+	_update_processing();
+}
+
+bool SpinningMotion3D::is_active() const {
+	return active;
+}
+
+void SpinningMotion3D::set_spin_up_time(float p_time) {
+	spin_up_time = MAX(p_time, 0.0f);
+}
+
+float SpinningMotion3D::get_spin_up_time() const {
+	return spin_up_time;
+}
+
+void SpinningMotion3D::set_spin_down_time(float p_time) {
+	spin_down_time = MAX(p_time, 0.0f);
+}
+
+float SpinningMotion3D::get_spin_down_time() const {
+	return spin_down_time;
+}
+
+float SpinningMotion3D::get_spin_amount() const {
+	return spool;
 }
 
 void SpinningMotion3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			if (!active) {
+				_settle();
+			}
 			_update_processing();
 			// The model may be added after this node; look once all are in.
 			_queue_blades();
@@ -413,7 +525,17 @@ void SpinningMotion3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_phase"), &SpinningMotion3D::get_phase);
 	ClassDB::bind_method(D_METHOD("get_blur_amount"), &SpinningMotion3D::get_blur_amount);
 
+	ClassDB::bind_method(D_METHOD("set_active", "active"), &SpinningMotion3D::set_active);
+	ClassDB::bind_method(D_METHOD("is_active"), &SpinningMotion3D::is_active);
+	ClassDB::bind_method(D_METHOD("set_spin_up_time", "time"), &SpinningMotion3D::set_spin_up_time);
+	ClassDB::bind_method(D_METHOD("get_spin_up_time"), &SpinningMotion3D::get_spin_up_time);
+	ClassDB::bind_method(D_METHOD("set_spin_down_time", "time"), &SpinningMotion3D::set_spin_down_time);
+	ClassDB::bind_method(D_METHOD("get_spin_down_time"), &SpinningMotion3D::get_spin_down_time);
+	ClassDB::bind_method(D_METHOD("get_spin_amount"), &SpinningMotion3D::get_spin_amount);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "active"), "set_active", "is_active");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "600,6000,10,suffix:RPM"), "set_speed", "get_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spin_up_time", PROPERTY_HINT_RANGE, "0,20,0.1,or_greater,suffix:s"), "set_spin_up_time", "get_spin_up_time");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spin_down_time", PROPERTY_HINT_RANGE, "0,30,0.1,or_greater,suffix:s"), "set_spin_down_time", "get_spin_down_time");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "clockwise"), "set_clockwise", "is_clockwise");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "preview_in_editor"), "set_preview_in_editor", "is_preview_in_editor");
 
@@ -455,6 +577,9 @@ void SpinningMotion3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shaded"), "set_shaded", "is_shaded");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "layers", PROPERTY_HINT_LAYERS_3D_RENDER), "set_layers", "get_layers");
 
+	ADD_SIGNAL(MethodInfo("spun_up"));
+	ADD_SIGNAL(MethodInfo("stopped"));
+
 	BIND_CONSTANT(MIN_SPEED_RPM);
 	BIND_CONSTANT(MAX_SPEED_RPM);
 }
@@ -472,6 +597,7 @@ SpinningMotion3D::SpinningMotion3D() {
 	disc->set_gi_mode(GeometryInstance3D::GI_MODE_DISABLED);
 	add_child(disc, false, INTERNAL_MODE_BACK);
 	material->set_shader_parameter("disc_blades", 1.0f);
+	material->set_shader_parameter("presence", 1.0f);
 	set_notify_local_transform(true);
 
 	_update_material();

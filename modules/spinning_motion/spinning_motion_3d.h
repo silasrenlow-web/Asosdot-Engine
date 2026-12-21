@@ -75,6 +75,19 @@ private:
 	SpinningBlades blades;
 	bool blades_queued = false;
 
+	bool active = true;
+	float spin_up_time = 3.0f;
+	float spin_down_time = 5.0f;
+	// 0 at rest, 1 at full speed.
+	float spool = 1.0f;
+	// The way down to rest, fixed when it starts so that it ends exactly there.
+	bool winding_down = false;
+	float wind_from_phase = 0.0f;
+	float wind_to_phase = 0.0f;
+	float wind_from_spool = 0.0f;
+	float wind_duration = 0.0f;
+	float wind_time = 0.0f;
+
 	float phase = 0.0f;
 	float ghost_phase = 0.0f;
 
@@ -90,6 +103,10 @@ private:
 	void _update_processing();
 	void _advance(double p_delta);
 	float _speed_factor() const;
+	float _full_rate() const;
+	void _apply_spool();
+	// Jumps to rest or to full speed, as active says.
+	void _settle();
 	void _queue_blades();
 	void _build_blades();
 	void _update_blades();
@@ -130,6 +147,15 @@ public:
 	bool is_preview_in_editor() const;
 	void set_layers(uint32_t p_layers);
 	uint32_t get_layers() const;
+
+	void set_active(bool p_active);
+	bool is_active() const;
+	void set_spin_up_time(float p_time);
+	float get_spin_up_time() const;
+	void set_spin_down_time(float p_time);
+	float get_spin_down_time() const;
+	// 0 at rest, 1 at full speed.
+	float get_spin_amount() const;
 
 	// How far the pattern has turned, in radians. It is not the angle of a real
 	// blade, which at these speeds would alias.
