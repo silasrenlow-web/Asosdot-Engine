@@ -127,6 +127,8 @@ func _run() -> void:
 	ws.bind_nodes([hero])
 	await frames(3)
 	var motion: MotionAnimation = ws.get_motion()
+	# Short enough for a path point each frame (a long cutscene gets at most 150).
+	motion.length = 4.0
 	check("a node with a skeleton binds as an actor", motion.get_item_count(MotionAnimation.LIST_ELEMENTS) == 1 and int(motion.get_item_field(MotionAnimation.LIST_ELEMENTS, 0, &"kind")) == MotionAnimation.KIND_ACTOR)
 	var controls = ws.get_controls()
 	controls.set_actor(&"Hero")

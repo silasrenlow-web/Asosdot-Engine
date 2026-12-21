@@ -809,6 +809,8 @@ public:
 	ProjectSettingsEditor *get_project_settings() { return project_settings_editor; }
 
 	void trigger_menu_option(int p_option, bool p_confirmed);
+	// Asosdot: Editor Settings at its Shortcuts tab, searched for p_search.
+	void show_shortcut_settings(const String &p_search);
 	bool has_previous_closed_scenes() const;
 
 	void new_inherited_scene() { _menu_option_confirm(SCENE_NEW_INHERITED_SCENE, false); }

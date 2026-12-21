@@ -118,17 +118,21 @@ StringName MotionControls::find_actor_of(Node *p_node) const {
 	if (motion.is_null() || !p_node) {
 		return StringName();
 	}
+	// The nearest actor around the node: a character riding in another actor is its own.
+	StringName found;
+	Node *found_node = nullptr;
 	for (int i = 0; i < motion->get_item_count(MotionAnimation::LIST_ELEMENTS); i++) {
 		if (int(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, i, "kind")) != MotionAnimation::KIND_ACTOR) {
 			continue;
 		}
 		const StringName name = motion->get_item_field(MotionAnimation::LIST_ELEMENTS, i, "name");
 		Node *node = workspace->get_element_node(name);
-		if (node && (node == p_node || node->is_ancestor_of(p_node))) {
-			return name;
+		if (node && (node == p_node || node->is_ancestor_of(p_node)) && (!found_node || found_node->is_ancestor_of(node))) {
+			found = name;
+			found_node = node;
 		}
 	}
-	return StringName();
+	return found;
 }
 
 void MotionControls::set_actor(const StringName &p_element) {
@@ -682,6 +686,8 @@ void MotionControls::queue_path_update() {
 void MotionControls::free_path_view() {
 	const bool had = !path_targets.is_empty() || !ghosts.is_empty();
 	path_targets.clear();
+	path_next = 0;
+	path_count = 0;
 	ghosts.clear();
 	path_hash = 0;
 	onion_time = -1.0;
@@ -722,39 +728,20 @@ void MotionControls::_collect_path_targets(LocalVector<PathTarget> &r_targets) c
 
 void MotionControls::_sample_paths() {
 	path_targets.clear();
+	path_next = 0;
+	path_count = 0;
 	_collect_path_targets(path_targets);
 	MotionPlayer *preview = workspace->_get_preview();
 	Ref<MotionAnimation> motion = workspace->get_motion();
 	if (path_targets.is_empty() || !preview || !preview->is_active() || motion.is_null()) {
+		path_targets.clear();
 		return;
 	}
 	const double length = motion->get_length();
 	const double fps = MAX(1.0, motion->get_fps());
-	int count = int(Math::ceil(length * fps)) + 1;
-	count = CLAMP(count, 2, 900);
-	path_step = length / (count - 1);
-	// Bones under a solver's bones (fingers of an IK arm) are where the solver puts them.
-	Skeleton3D *skeleton = get_skeleton();
-	bool solved = false;
-	for (const PathTarget &target : path_targets) {
-		solved = solved || (target.bone >= 0 && skeleton && ObjectID(target.skeleton) == skeleton->get_instance_id() && rig.get_control_count() > 0);
-	}
-	for (int i = 0; i < count; i++) {
-		preview->preview_sample(i * path_step);
-		const Vector<Transform3D> solved_poses = solved ? skeleton->get_modified_bone_global_poses() : Vector<Transform3D>();
-		for (PathTarget &target : path_targets) {
-			if (target.bone >= 0) {
-				Skeleton3D *owner = ObjectDB::get_instance<Skeleton3D>(target.skeleton);
-				if (owner && target.bone < owner->get_bone_count()) {
-					const Transform3D pose = owner == skeleton && target.bone < solved_poses.size() ? solved_poses[target.bone] : owner->get_bone_global_pose(target.bone);
-					target.points.push_back(owner->get_global_transform().xform(pose.origin));
-				}
-			} else if (Node3D *node = ObjectDB::get_instance<Node3D>(target.node)) {
-				target.points.push_back(node->get_global_position());
-			}
-		}
-	}
-	preview->preview_sample_done();
+	// A point each frame, up to 150 points.
+	path_count = CLAMP(int(Math::ceil(length * fps)) + 1, 2, 150);
+	path_step = length / (path_count - 1);
 
 	// Where the keys are: bigger dots.
 	const Ref<Animation> animation = motion->get_animation();
@@ -783,6 +770,45 @@ void MotionControls::_sample_paths() {
 			}
 		}
 	}
+	// The points come a few at a time, from update().
+}
+
+// Each point plays the whole cutscene at its time (the rig and its solvers included), so the
+// path is sampled a few milliseconds a frame, and clicking stays quick on a big rig.
+bool MotionControls::_continue_paths() {
+	MotionPlayer *preview = workspace->_get_preview();
+	if (path_next >= path_count || !preview || !preview->is_active() || workspace->editing) {
+		return false;
+	}
+	// Bones under a solver's bones (fingers of an IK arm) are where the solver puts them.
+	Skeleton3D *skeleton = get_skeleton();
+	bool solved = false;
+	for (const PathTarget &target : path_targets) {
+		solved = solved || (target.bone >= 0 && skeleton && ObjectID(target.skeleton) == skeleton->get_instance_id() && rig.get_control_count() > 0);
+	}
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	workspace->begin_sampling();
+	while (path_next < path_count && (path_next == 0 || OS::get_singleton()->get_ticks_usec() - start < 5000)) {
+		preview->preview_sample(path_next * path_step);
+		const Vector<Transform3D> solved_poses = solved ? skeleton->get_modified_bone_global_poses() : Vector<Transform3D>();
+		for (PathTarget &target : path_targets) {
+			Vector3 point;
+			if (target.bone >= 0) {
+				Skeleton3D *owner = ObjectDB::get_instance<Skeleton3D>(target.skeleton);
+				if (owner && target.bone < owner->get_bone_count()) {
+					const Transform3D pose = owner == skeleton && target.bone < solved_poses.size() ? solved_poses[target.bone] : owner->get_bone_global_pose(target.bone);
+					point = owner->get_global_transform().xform(pose.origin);
+				}
+			} else if (Node3D *node = ObjectDB::get_instance<Node3D>(target.node)) {
+				point = node->get_global_position();
+			}
+			target.points.push_back(point);
+		}
+		path_next++;
+	}
+	preview->preview_sample_done();
+	workspace->end_sampling();
+	return true;
 }
 
 void MotionControls::_sample_onion() {
@@ -802,6 +828,7 @@ void MotionControls::_sample_onion() {
 		const int control = rig.find_bone_control(bone);
 		shown[bone] = control < 0 || rig.get_control(control).kind == MotionRig::CONTROL_FK;
 	}
+	workspace->begin_sampling();
 	for (int side = -1; side <= 1; side += 2) {
 		for (int k = 1; k <= onion_count; k++) {
 			const double offset = side * k * onion_step / fps;
@@ -830,6 +857,7 @@ void MotionControls::_sample_onion() {
 		}
 	}
 	preview->preview_sample_done();
+	workspace->end_sampling();
 }
 
 void MotionControls::_redraw_overlay() {
@@ -916,14 +944,14 @@ void MotionControls::draw_overlay(Control *p_overlay, Camera3D *p_camera) {
 			}
 		}
 		for (double time : target.key_times) {
-			const int index = CLAMP(int(Math::round(time / path_step)), 0, count - 1);
-			if (seen[index]) {
+			const int index = MAX(0, int(Math::round(time / path_step)));
+			if (index < count && seen[index]) {
 				p_overlay->draw_circle(screen[index], 4.5 * scale, Color(0, 0, 0, 0.6), true, -1.0, true);
 				p_overlay->draw_circle(screen[index], 3.5 * scale, target.color, true, -1.0, true);
 			}
 		}
-		const int now = CLAMP(int(Math::round(playhead / path_step)), 0, count - 1);
-		if (seen[now]) {
+		const int now = MAX(0, int(Math::round(playhead / path_step)));
+		if (now < count && seen[now]) {
 			p_overlay->draw_circle(screen[now], 6.0 * scale, Color(1, 1, 1, 0.95), false, 1.5 * scale, true);
 		}
 	}
@@ -972,21 +1000,33 @@ void MotionControls::update() {
 		hash = hash_murmur3_one_32(target.bone + 1, hash);
 		hash = hash_murmur3_one_64(uint64_t(target.node), hash);
 	}
-	if (hash != path_hash || path_version != workspace->change_count) {
+	// A change of the cutscene during a drag (a key moved in the timeline, a curve, a slider)
+	// redraws the path once it's let go, and at most five times a second.
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	const bool busy = Input::get_singleton()->is_mouse_button_pressed(MouseButton::LEFT) || now_msec - path_msec < 200;
+	if (hash != path_hash || (path_version != workspace->change_count && !busy)) {
+		path_msec = now_msec;
 		path_hash = hash;
 		path_version = workspace->change_count;
 		if (show_path) {
 			_sample_paths();
 		} else {
 			path_targets.clear();
+			path_next = 0;
+			path_count = 0;
 		}
+		redraw = true;
+	}
+	// The rest of the path, a little each frame.
+	if (path_next < path_count && !workspace->is_playing() && _continue_paths()) {
 		redraw = true;
 	}
 	// The ghosts: again when the playhead moved (not while playing), at most 20 times a second.
 	const bool playing = workspace->is_playing();
 	if (show_onion && !playing && skeleton) {
 		const uint64_t now = OS::get_singleton()->get_ticks_msec();
-		if ((onion_time != workspace->get_playhead() || onion_version != workspace->change_count) && now - onion_msec > 50) {
+		const bool dragging = Input::get_singleton()->is_mouse_button_pressed(MouseButton::LEFT) && onion_version != workspace->change_count && onion_time == workspace->get_playhead();
+		if ((onion_time != workspace->get_playhead() || onion_version != workspace->change_count) && now - onion_msec > 50 && !dragging) {
 			onion_time = workspace->get_playhead();
 			onion_version = workspace->change_count;
 			onion_msec = now;

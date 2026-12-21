@@ -310,22 +310,156 @@ void MotionFalloff::blend_to(const Ref<Animation> &p_animation, int p_track, con
 	thin_times(p_animation, p_track, added);
 }
 
-void MotionFalloff::smooth(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection) {
-	ERR_FAIL_COND(p_animation.is_null() || p_track < 0 || p_track >= p_animation->get_track_count());
-	const Animation::TrackType type = p_animation->track_get_type(p_track);
-	const int count = p_animation->track_get_key_count(p_track);
-	LocalVector<Variant> values;
-	for (int key = 0; key < count; key++) {
-		values.push_back(p_animation->track_get_key_value(p_track, key));
+// A value as up to four numbers, to average. Returns how many (0: can't be averaged).
+static int to_numbers(const Variant &p_value, real_t r_numbers[4]) {
+	switch (p_value.get_type()) {
+		case Variant::FLOAT:
+			r_numbers[0] = p_value;
+			return 1;
+		case Variant::VECTOR2: {
+			const Vector2 v = p_value;
+			r_numbers[0] = v.x;
+			r_numbers[1] = v.y;
+			return 2;
+		}
+		case Variant::VECTOR3: {
+			const Vector3 v = p_value;
+			r_numbers[0] = v.x;
+			r_numbers[1] = v.y;
+			r_numbers[2] = v.z;
+			return 3;
+		}
+		case Variant::QUATERNION: {
+			const Quaternion q = Quaternion(p_value).normalized();
+			r_numbers[0] = q.x;
+			r_numbers[1] = q.y;
+			r_numbers[2] = q.z;
+			r_numbers[3] = q.w;
+			return 4;
+		}
+		case Variant::COLOR: {
+			const Color c = p_value;
+			r_numbers[0] = c.r;
+			r_numbers[1] = c.g;
+			r_numbers[2] = c.b;
+			r_numbers[3] = c.a;
+			return 4;
+		}
+		default:
+			return 0;
 	}
-	for (int key = 1; key < count - 1; key++) {
-		const float weight = p_selection.weight(p_animation->track_get_key_time(p_track, key));
+}
+
+static Variant from_numbers(Variant::Type p_type, const real_t p_numbers[4]) {
+	switch (p_type) {
+		case Variant::FLOAT:
+			return p_numbers[0];
+		case Variant::VECTOR2:
+			return Vector2(p_numbers[0], p_numbers[1]);
+		case Variant::VECTOR3:
+			return Vector3(p_numbers[0], p_numbers[1], p_numbers[2]);
+		case Variant::QUATERNION:
+			return Quaternion(p_numbers[0], p_numbers[1], p_numbers[2], p_numbers[3]).normalized();
+		default:
+			return Color(p_numbers[0], p_numbers[1], p_numbers[2], p_numbers[3]);
+	}
+}
+
+bool MotionFalloff::smooth(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame) {
+	ERR_FAIL_COND_V(p_animation.is_null() || p_track < 0 || p_track >= p_animation->get_track_count() || p_frame <= TIME_EPSILON, false);
+	const Animation::TrackType type = p_animation->track_get_type(p_track);
+	if (p_animation->track_get_key_count(p_track) < 2) {
+		return false;
+	}
+	if (type == Animation::TYPE_VALUE && p_animation->value_track_get_update_mode(p_track) != Animation::UPDATE_CONTINUOUS) {
+		return false;
+	}
+	const double length = p_animation->get_length();
+	const double from = p_selection.active ? clamp_time(p_animation, p_selection.times[MotionTimeSelection::RAMP_IN]) : 0.0;
+	const double to = p_selection.active ? clamp_time(p_animation, p_selection.times[MotionTimeSelection::RAMP_OUT]) : length;
+	// The blur: a bell about 0.2 s wide each way, whatever the frame rate.
+	const double sigma = 0.2;
+	const int reach = MAX(1, int(Math::ceil(sigma * 2.5 / p_frame)));
+	LocalVector<real_t> bell;
+	for (int k = -reach; k <= reach; k++) {
+		const double x = k * p_frame / sigma;
+		bell.push_back(Math::exp(-0.5 * x * x));
+	}
+
+	// The curve as it is, each frame from a reach before the selection to a reach after it (the
+	// track's ends hold beyond the cutscene's).
+	const int frames = int(Math::round((to - from) / p_frame)) + 1;
+	LocalVector<Variant> curve;
+	LocalVector<double> times;
+	for (int i = -reach; i < frames + reach; i++) {
+		const double time = CLAMP(from + i * p_frame, 0.0, length);
+		curve.push_back(track_value(p_animation, p_track, time));
+		if (i >= 0 && i < frames) {
+			times.push_back(MIN(from + i * p_frame, to));
+		}
+	}
+	const Variant::Type value_type = curve[0].get_type();
+	real_t numbers[4] = {};
+	const int count = to_numbers(curve[0], numbers);
+	if (count == 0 || (type == Animation::TYPE_VALUE && value_type == Variant::INT)) {
+		return false;
+	}
+
+	// Each frame toward the blurred curve, by the weight there. Without a selection, the track's
+	// two ends stay where they are.
+	LocalVector<Variant> result;
+	bool changed = false;
+	for (int i = 0; i < frames; i++) {
+		const Variant &here = curve[i + reach];
+		float weight = p_selection.active ? p_selection.weight(times[i]) : 1.0f;
+		if (!p_selection.active && (i == 0 || i == frames - 1)) {
+			weight = 0.0f;
+		}
 		if (weight <= 0.0f) {
+			result.push_back(here);
 			continue;
 		}
-		const Variant middle = lerp_value(type, values[key - 1], values[key + 1], 0.5f);
-		p_animation->track_set_key_value(p_track, key, lerp_value(type, values[key], middle, 0.5f * weight));
+		real_t sum[4] = {};
+		real_t total = 0.0;
+		real_t centre[4] = {};
+		to_numbers(here, centre);
+		for (int k = -reach; k <= reach; k++) {
+			real_t sample[4] = {};
+			to_numbers(curve[i + reach + k], sample);
+			if (value_type == Variant::QUATERNION) {
+				// The same turn, on the same side as the frame's own.
+				const real_t dot = sample[0] * centre[0] + sample[1] * centre[1] + sample[2] * centre[2] + sample[3] * centre[3];
+				if (dot < 0.0) {
+					for (int c = 0; c < 4; c++) {
+						sample[c] = -sample[c];
+					}
+				}
+			}
+			const real_t w = bell[k + reach];
+			for (int c = 0; c < count; c++) {
+				sum[c] += sample[c] * w;
+			}
+			total += w;
+		}
+		for (int c = 0; c < count; c++) {
+			sum[c] /= total;
+		}
+		const Variant smoothed = lerp_value(type, here, from_numbers(value_type, sum), weight);
+		changed = changed || !is_close(smoothed, here);
+		result.push_back(smoothed);
 	}
+	if (!changed) {
+		return false;
+	}
+	// Keys at the selection's edges first (and a frame outside a hard edge), so the outside stays,
+	// then a key each frame, then the ones the others give anyway go.
+	LocalVector<double> added;
+	add_anchors(p_animation, p_track, p_selection, p_frame, Variant(), added);
+	for (int i = 0; i < frames; i++) {
+		set_key(p_animation, p_track, times[i], result[i]);
+	}
+	thin_times(p_animation, p_track, times);
+	return true;
 }
 
 int MotionFalloff::thin(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection) {

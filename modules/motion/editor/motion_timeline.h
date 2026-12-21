@@ -148,6 +148,7 @@ protected:
 	static void _bind_methods();
 
 public:
+	bool is_dragging() const { return drag != DRAG_NONE; }
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 	virtual String get_tooltip(const Point2 &p_pos) const override;
 	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;

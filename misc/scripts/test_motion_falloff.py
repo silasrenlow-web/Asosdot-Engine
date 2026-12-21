@@ -6,7 +6,8 @@ against fixed numbers. Then the node is raised at the playhead inside a selectio
 ramps 1-2 and 3-4): the raise counts fully in the hold, half in the middle of the ramps, not at
 all outside, the fade's extra keys are thinned, and it is one undo step. A node keyed for the
 first time inside a selection keeps where the level has it outside. Hold, Rest, Smooth and Thin
-are checked on the values they leave."""
+are checked on the values they leave: Smooth rounds a spike off (more each time) and, in a
+selection, rounds only the corner inside it."""
 
 from __future__ import annotations
 
@@ -168,7 +169,26 @@ func _run() -> void:
 		animation.position_track_insert_key(track, float(i), Vector3(1 if i == 2 else 0, 0, 0))
 	ws.clear_time_selection()
 	ws.time_selection_operation(2)
-	check("Smooth takes a spike down toward its neighbors", near(animation.track_get_key_value(track, 2).x, 0.5) and near(animation.track_get_key_value(track, 1).x, 0.25) and near(animation.track_get_key_value(track, 0).x, 0.0), [animation.track_get_key_value(track, 1), animation.track_get_key_value(track, 2)])
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	var peak := animation.position_track_interpolate(track, 2.0).x
+	check("Smooth rounds a spike off, the ends stay", peak > 0.6 and peak < 0.95 and animation.position_track_interpolate(track, 1.0).x > 0.005 and near(animation.position_track_interpolate(track, 0.0).x, 0.0) and near(animation.position_track_interpolate(track, 4.0).x, 0.0), [peak, animation.position_track_interpolate(track, 1.0).x])
+	ws.time_selection_operation(2)
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	check("Smooth again smooths more", animation.position_track_interpolate(track, 2.0).x < peak - 0.02, animation.position_track_interpolate(track, 2.0).x)
+	while animation.track_get_key_count(track) > 0:
+		animation.track_remove_key(track, 0)
+	for i in 5:
+		animation.position_track_insert_key(track, float(i), Vector3(1 if i == 2 else 0, 0, 0))
+	# Only the corner at 3 s, fading in from 2 s and out by 4 s.
+	ws.set_time_selection(2.0, 2.75, 3.25, 4.0)
+	ws.time_selection_operation(2)
+	animation = motion.get_animation()
+	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
+	check("Smooth in a selection rounds the corner inside it", animation.position_track_interpolate(track, 3.0).x > 0.01, animation.position_track_interpolate(track, 3.0).x)
+	check("and leaves the motion outside it", near(animation.position_track_interpolate(track, 2.0).x, 1.0) and near(animation.position_track_interpolate(track, 1.5).x, 0.5) and near(animation.position_track_interpolate(track, 1.0).x, 0.0), [animation.position_track_interpolate(track, 2.0).x, animation.position_track_interpolate(track, 1.5).x])
+	ws.clear_time_selection()
 	animation = motion.get_animation()
 	track = animation.find_track(NodePath("Hero"), Animation.TYPE_POSITION_3D)
 	while animation.track_get_key_count(track) > 0:

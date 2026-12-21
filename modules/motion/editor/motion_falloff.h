@@ -57,8 +57,11 @@ void set_key(const Ref<Animation> &p_animation, int p_track, double p_time, cons
 void apply_change(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_playhead, double p_frame, const Variant &p_from, const Variant &p_to);
 // Every key in the selection goes toward p_target by the weight at its time (Hold, Rest).
 void blend_to(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame, const Variant &p_target);
-// Each key in the selection goes halfway toward the middle of its neighbors, times the weight.
-void smooth(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection);
+// Softens the motion in the selection (the whole track without one), as SFM's Smooth does: the
+// curve, sampled each frame, is blurred over about a fifth of a second either way, and each frame
+// goes toward the blurred curve by the weight at its time. Corners round off and jitter goes; the
+// motion outside the selection stays. Each time smooths more. Returns whether the track changed.
+bool smooth(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection, double p_frame);
 // Removes the keys in the selection that the keys around them give anyway. Returns how many.
 int thin(const Ref<Animation> &p_animation, int p_track, const MotionTimeSelection &p_selection);
 

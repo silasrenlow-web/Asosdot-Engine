@@ -71,6 +71,9 @@ class MotionControls : public VBoxContainer, public SkeletonRigDisplay {
 	};
 	LocalVector<PathTarget> path_targets;
 	double path_step = 1.0 / 30.0;
+	// The path is sampled over a few frames: the next point, of how many.
+	int path_next = 0;
+	int path_count = 0;
 	uint32_t path_hash = 0;
 	uint64_t path_version = 0;
 	struct Ghost {
@@ -81,6 +84,7 @@ class MotionControls : public VBoxContainer, public SkeletonRigDisplay {
 	double onion_time = -1.0;
 	uint64_t onion_version = 0;
 	uint64_t onion_msec = 0;
+	uint64_t path_msec = 0;
 	double drawn_playhead = -1.0;
 
 	Skeleton3D *_find_skeleton(Node *p_actor) const;
@@ -100,6 +104,7 @@ class MotionControls : public VBoxContainer, public SkeletonRigDisplay {
 
 	void _collect_path_targets(LocalVector<PathTarget> &r_targets) const;
 	void _sample_paths();
+	bool _continue_paths();
 	void _sample_onion();
 	void _redraw_overlay();
 

@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Check posing in the Motion tab, headless: Auto Key, unkeyed changes, the element list and the
+time selection keys.
+
+A character (Tim, with a skeleton) rides in a helicopter (Heli). Bound together, Tim is the actor
+and the helicopter a node (the skeleton inside it is Tim's). Selecting Tim's skeleton marks
+Tim's row only, not the helicopter's; clicking empty space in the list, or clearing the viewer's
+selection, deselects every row. With Auto Key off, a bone turned by hand stays turned while the
+motion path is sampled and while another bone is keyed, and a seek drops it. With Auto Key on, a
+bone or node moved by an undoable action is keyed at the playhead and kept through seeks, Tim rides
+along with the helicopter, and one undo takes the key away without keying it again. The motion
+path fills in over a few frames to a point each frame. Shift+K toggles Auto Key, [ and ] make a
+time selection at the playhead, Alt+[ clears it and Alt+S smooths."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+LEVEL = """[gd_scene format=3]
+
+[node name="Level" type="Node3D"]
+
+[node name="Heli" type="Node3D" parent="."]
+
+[node name="Tim" type="Node3D" parent="Heli"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0)
+"""
+
+PLUGIN = """@tool
+extends EditorPlugin
+
+var lines := []
+var ws
+var motion: MotionAnimation
+
+
+func _enter_tree() -> void:
+	_run.call_deferred()
+
+
+func frames(p_count: int) -> void:
+	for i in p_count:
+		await get_tree().process_frame
+
+
+func check(p_name: String, p_ok: bool, p_detail: Variant = "") -> void:
+	lines.append(("PASS " if p_ok else "FAIL ") + p_name + "  " + str(p_detail))
+	print(lines[-1])
+
+
+func press(p_key: Key, p_shift := false, p_alt := false) -> void:
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = p_key
+		event.physical_keycode = p_key
+		event.shift_pressed = p_shift
+		event.alt_pressed = p_alt
+		event.pressed = pressed
+		get_viewport().push_input(event)
+		await frames(2)
+
+
+func add_bone(p_skeleton: Skeleton3D, p_name: String, p_parent: int, p_position: Vector3) -> int:
+	var bone := p_skeleton.add_bone(p_name)
+	p_skeleton.set_bone_parent(bone, p_parent)
+	p_skeleton.set_bone_rest(bone, Transform3D(Basis(), p_position))
+	p_skeleton.set_bone_pose(bone, Transform3D(Basis(), p_position))
+	return bone
+
+
+func at(p_time: float) -> void:
+	ws.set_playhead(p_time)
+	await frames(2)
+
+
+# A move the way the gizmo makes it: one undoable action.
+func act(p_object: Object, p_method: String, p_args: Array, p_undo_args: Array) -> void:
+	var ur := EditorInterface.get_editor_undo_redo()
+	ur.create_action("Move")
+	ur.callv("add_do_method", [p_object, p_method] + p_args)
+	ur.callv("add_undo_method", [p_object, p_method] + p_undo_args)
+	ur.commit_action()
+	await frames(3)
+
+
+func rows() -> Dictionary:
+	var tree: Tree = null
+	for t in ws.find_children("*", "Tree", true, false):
+		if t.tooltip_text.begins_with("Click an element"):
+			tree = t
+	var result := {"tree": tree}
+	if tree and tree.get_root():
+		for item in tree.get_root().get_children():
+			result[str(item.get_metadata(0))] = item.is_selected(0)
+	return result
+
+
+func track_of(p_path: String, p_type: int) -> int:
+	return motion.get_animation().find_track(NodePath(p_path), p_type)
+
+
+func _run() -> void:
+	for i in 600:
+		if not EditorInterface.get_resource_filesystem().is_scanning():
+			break
+		await get_tree().process_frame
+	EditorInterface.open_scene_from_path("res://level.tscn")
+	for i in 300:
+		if EditorInterface.get_edited_scene_root() != null:
+			break
+		await get_tree().process_frame
+	var root := EditorInterface.get_edited_scene_root()
+	var heli: Node3D = root.get_node("Heli")
+	var tim: Node3D = root.get_node("Heli/Tim")
+	var skeleton := Skeleton3D.new()
+	skeleton.name = "Skeleton3D"
+	tim.add_child(skeleton)
+	skeleton.owner = root
+	var hips := add_bone(skeleton, "hips", -1, Vector3(0, 1, 0))
+	var arm := add_bone(skeleton, "arm", hips, Vector3(0.2, 0.4, 0))
+	var hand := add_bone(skeleton, "hand", arm, Vector3(0.3, 0, 0))
+	await frames(2)
+
+	EditorInterface.set_main_screen_editor("Motion")
+	await frames(3)
+	ws = EditorInterface.get_base_control().find_children("*", "MotionWorkspace", true, false)[0]
+	ws.new_motion()
+	await frames(2)
+	motion = ws.get_motion()
+	motion.length = 2.0
+	ws.bind_nodes([heli, tim])
+	await frames(3)
+	get_viewport().gui_release_focus()
+	check("binding both at once makes Tim the actor and the helicopter a node", int(motion.get_item_field(MotionAnimation.LIST_ELEMENTS, 0, &"kind")) == MotionAnimation.KIND_NODE and int(motion.get_item_field(MotionAnimation.LIST_ELEMENTS, 1, &"kind")) == MotionAnimation.KIND_ACTOR, [motion.get_item_field(MotionAnimation.LIST_ELEMENTS, 0, &"kind"), motion.get_item_field(MotionAnimation.LIST_ELEMENTS, 1, &"kind")])
+
+	# The element list.
+	var selection := EditorInterface.get_selection()
+	selection.clear()
+	selection.add_node(skeleton)
+	await frames(2)
+	var r := rows()
+	check("selecting Tim's skeleton marks Tim's row, not the helicopter's", r.get("Tim", false) and not r.get("Heli", true), r)
+	r["tree"].empty_clicked.emit(Vector2(5, 5), MOUSE_BUTTON_LEFT)
+	await frames(2)
+	r = rows()
+	check("clicking empty space in the list deselects every row", not r.get("Tim", true) and not r.get("Heli", true) and selection.get_selected_nodes().is_empty(), r)
+	selection.add_node(heli)
+	await frames(2)
+	check("selecting the helicopter marks its row", rows().get("Heli", false))
+	selection.clear()
+	await frames(2)
+	r = rows()
+	check("clearing the viewer's selection deselects the rows", not r.get("Tim", true) and not r.get("Heli", true), r)
+
+	# Keys at 0 s and 1 s for every bone and the helicopter.
+	var all_bones := PackedInt32Array([hips, arm, hand])
+	await at(0.0)
+	ws.key_bones(skeleton, all_bones)
+	ws.key_element(&"Heli")
+	await at(1.0)
+	ws.key_bones(skeleton, all_bones)
+	ws.key_element(&"Heli")
+	await frames(2)
+	var turned := Quaternion(Vector3.FORWARD, 1.0)
+	var rest_rotation := skeleton.get_bone_pose_rotation(arm)
+
+	# Auto Key off: a turned bone stays until a seek.
+	ws.set_auto_key(false)
+	await at(0.5)
+	await act(skeleton, "set_bone_pose_rotation", [arm, turned], [arm, rest_rotation])
+	var unkeyed: PackedStringArray = ws.get_unkeyed_changes()
+	check("with Auto Key off the turned bone is listed as unkeyed", unkeyed.has("Heli/Tim/Skeleton3D:arm"), unkeyed)
+	var controls = ws.get_controls()
+	controls.set_actor(&"Tim")
+	controls.select_control("hand")
+	await frames(12)
+	check("it stays turned while the motion path is sampled", skeleton.get_bone_pose_rotation(arm).is_equal_approx(turned), skeleton.get_bone_pose_rotation(arm))
+	var points: PackedVector3Array = controls.get_path_points(0)
+	check("the path fills in to a point each frame", points.size() == int(round(motion.length * motion.fps)) + 1, points.size())
+	skeleton.set_bone_pose_rotation(hand, Quaternion(Vector3.UP, 0.5))
+	ws.key_bones(skeleton, PackedInt32Array([hand]))
+	await frames(3)
+	check("it stays turned when another bone is keyed", skeleton.get_bone_pose_rotation(arm).is_equal_approx(turned), skeleton.get_bone_pose_rotation(arm))
+	await at(1.0)
+	await at(0.5)
+	check("a seek drops the unkeyed turn", not skeleton.get_bone_pose_rotation(arm).is_equal_approx(turned) and ws.get_unkeyed_changes().is_empty(), skeleton.get_bone_pose_rotation(arm))
+
+	# Auto Key on.
+	ws.set_auto_key(true)
+	await at(0.5)
+	var before := skeleton.get_bone_pose_rotation(arm)
+	await act(skeleton, "set_bone_pose_rotation", [arm, turned], [arm, before])
+	var arm_track := track_of("Tim/Skeleton3D:arm", Animation.TYPE_ROTATION_3D)
+	var animation := motion.get_animation()
+	var key := animation.track_find_key(arm_track, 0.5, Animation.FIND_MODE_APPROX) if arm_track >= 0 else -1
+	check("with Auto Key on a turned bone is keyed at the playhead", key >= 0 and Quaternion(animation.track_get_key_value(arm_track, key)).is_equal_approx(turned), key)
+	check("nothing is left unkeyed", ws.get_unkeyed_changes().is_empty(), ws.get_unkeyed_changes())
+	await at(0.0)
+	await at(0.5)
+	check("the keyed turn is kept through seeks", skeleton.get_bone_pose_rotation(arm).is_equal_approx(turned), skeleton.get_bone_pose_rotation(arm))
+
+	var heli_from := heli.position
+	await act(heli, "set_position", [Vector3(0, 5, 0)], [heli_from])
+	var heli_track := track_of("Heli", Animation.TYPE_POSITION_3D)
+	animation = motion.get_animation()
+	var heli_keys := animation.track_get_key_count(heli_track)
+	check("a moved node is keyed at the playhead", animation.track_find_key(heli_track, 0.5, Animation.FIND_MODE_APPROX) >= 0 and animation.position_track_interpolate(heli_track, 0.5).is_equal_approx(Vector3(0, 5, 0)), heli_keys)
+	await at(0.0)
+	await at(0.5)
+	check("Tim rides along with the helicopter", heli.position.is_equal_approx(Vector3(0, 5, 0)) and tim.global_position.is_equal_approx(Vector3(0, 4, 0)), [heli.position, tim.global_position])
+	var history := EditorInterface.get_editor_undo_redo().get_history_undo_redo(EditorUndoRedoManager.GLOBAL_HISTORY)
+	history.undo()
+	await frames(4)
+	animation = motion.get_animation()
+	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
+	check("one undo takes the key away and does not key it again", animation.track_find_key(heli_track, 0.5, Animation.FIND_MODE_APPROX) < 0 and animation.track_get_key_count(heli_track) == heli_keys - 1, animation.track_get_key_count(heli_track))
+
+	# Keys.
+	get_viewport().gui_release_focus()
+	await press(KEY_K, true)
+	check("Shift+K turns Auto Key off", not ws.is_auto_key())
+	await press(KEY_K, true)
+	check("Shift+K again turns it on", ws.is_auto_key())
+	await at(1.0)
+	await press(KEY_BRACKETLEFT)
+	check("[ makes a time selection held at the playhead with half-second ramps", ws.get_time_selection_times() == PackedFloat64Array([0.5, 1.0, 1.0, 1.5]), ws.get_time_selection_times())
+	await at(1.5)
+	await press(KEY_BRACKETRIGHT)
+	check("] ends the hold at the playhead, the ramp moving with it", ws.get_time_selection_times() == PackedFloat64Array([0.5, 1.0, 1.5, 2.0]), ws.get_time_selection_times())
+	await at(0.2)
+	await press(KEY_BRACKETLEFT, true)
+	check("Shift+[ starts the ramp at the playhead", ws.get_time_selection_times() == PackedFloat64Array([0.2, 1.0, 1.5, 2.0]), ws.get_time_selection_times())
+	await press(KEY_BRACKETLEFT, false, true)
+	check("Alt+[ clears the time selection", ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
+
+	# Alt+S smooths the selected element's motion.
+	animation = motion.get_animation()
+	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
+	while animation.track_get_key_count(heli_track) > 0:
+		animation.track_remove_key(heli_track, 0)
+	animation.position_track_insert_key(heli_track, 0.0, Vector3.ZERO)
+	animation.position_track_insert_key(heli_track, 1.0, Vector3(0, 2, 0))
+	animation.position_track_insert_key(heli_track, 2.0, Vector3.ZERO)
+	selection.clear()
+	selection.add_node(heli)
+	await frames(2)
+	get_viewport().gui_release_focus()
+	await press(KEY_S, false, true)
+	animation = motion.get_animation()
+	heli_track = track_of("Heli", Animation.TYPE_POSITION_3D)
+	var peak := animation.position_track_interpolate(heli_track, 1.0).y
+	check("Alt+S smooths the selected element's motion", peak < 1.9 and peak > 1.0, peak)
+
+	EditorInterface.set_main_screen_editor("3D")
+	await frames(3)
+	_finish()
+
+
+func _finish() -> void:
+	var f := FileAccess.open("res://posing_results.txt", FileAccess.WRITE)
+	f.store_string("\\n".join(lines))
+	f.close()
+	get_tree().quit()
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", required=True, type=Path)
+    parser.add_argument("--temp-dir", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="asosdot-motion-posing-", dir=args.temp_dir) as directory:
+        work = Path(directory)
+        runtime = work / "runtime"
+        runtime.mkdir()
+        isolated = runtime / args.engine.name
+        shutil.copy2(args.engine.resolve(), isolated)
+        if args.engine.name.endswith(".console.exe"):
+            main_exe = args.engine.resolve().with_name(args.engine.name.replace(".console.exe", ".exe"))
+            shutil.copy2(main_exe, runtime / main_exe.name)
+        (runtime / "_sc_").touch()
+        project = work / "project"
+        project.mkdir()
+        (project / "level.tscn").write_text(LEVEL, encoding="utf-8")
+        plugin = project / "addons" / "motion_test"
+        plugin.mkdir(parents=True)
+        (plugin / "plugin.cfg").write_text(
+            '[plugin]\nname="motion test"\ndescription=""\nauthor=""\nversion="1"\nscript="plugin.gd"\n',
+            encoding="utf-8",
+        )
+        (plugin / "plugin.gd").write_text(PLUGIN, encoding="utf-8")
+        (project / "project.godot").write_text(
+            f'config_version=5\n[application]\nconfig/name="Motion posing {work.name}"\n'
+            '[editor_plugins]\nenabled=PackedStringArray("res://addons/motion_test/plugin.cfg")\n',
+            encoding="utf-8",
+        )
+        log_path = work / "editor.log"
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            process = subprocess.Popen(
+                [str(isolated), "--headless", "--editor", "--path", str(project)],
+                cwd=work,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                process.wait(timeout=240)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        output = log_path.read_text(encoding="utf-8", errors="replace")
+        results_file = project / "posing_results.txt"
+        results = results_file.read_text(encoding="utf-8").splitlines() if results_file.exists() else []
+        print("\n".join(results), flush=True)
+        errors = [line for line in output.splitlines() if "ERROR" in line or "SCRIPT ERROR" in line]
+        if errors:
+            print("Engine errors:\n" + "\n".join(errors[:40]), flush=True)
+        if not results:
+            print("No results. The editor's last output:\n" + "\n".join(output.splitlines()[-60:]), flush=True)
+        if not results or any(line.startswith("FAIL") for line in results):
+            raise RuntimeError("Motion posing checks failed.")
+        print("MOTION_POSING_TEST_OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -29,6 +29,7 @@
 #include "editor/scene/3d/node_3d_editor_plugin.h"
 #include "editor/scene/3d/skeleton_3d_editor_plugin.h"
 #include "editor/scene/scene_tree_editor.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -36,10 +37,13 @@
 #include "scene/animation/animation_player.h"
 #include "scene/gui/button.h"
 #include "scene/gui/dialogs.h"
+#include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
+#include "scene/gui/line_edit.h"
 #include "scene/gui/menu_button.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/separator.h"
+#include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
@@ -79,6 +83,7 @@ void MotionWorkspace::_queue_rebuild() {
 }
 
 void MotionWorkspace::_end_preview() {
+	applied_valid = false;
 	MotionPlayer *preview = _get_preview();
 	if (preview) {
 		preview->preview_end();
@@ -110,7 +115,7 @@ void MotionWorkspace::_update_preview() {
 		preview_id = preview->get_instance_id();
 	}
 	playhead = CLAMP(playhead, 0.0, motion->get_length());
-	preview->preview_rebuild(playhead);
+	_rebuild_preview(preview);
 	_update_list(true);
 	timeline->update_rows();
 
@@ -144,7 +149,7 @@ void MotionWorkspace::preview_changed() {
 	change_count++;
 	MotionPlayer *preview = _get_preview();
 	if (preview) {
-		preview->preview_rebuild(playhead);
+		_rebuild_preview(preview);
 	} else {
 		_queue_rebuild();
 	}
@@ -227,7 +232,7 @@ void MotionWorkspace::_changed() {
 	}
 	MotionPlayer *preview = _get_preview();
 	if (preview && !editing) {
-		preview->preview_rebuild(playhead);
+		_rebuild_preview(preview);
 	} else {
 		_queue_rebuild();
 	}
@@ -344,6 +349,9 @@ void MotionWorkspace::_do_file_action(int p_id) {
 		case FILE_BAKE:
 			_bake_pressed();
 			break;
+		case FILE_SHORTCUTS: {
+			EditorNode::get_singleton()->show_shortcut_settings("motion_editor/");
+		} break;
 		case FILE_GUIDE:
 			show_guide();
 			break;
@@ -454,11 +462,24 @@ bool MotionWorkspace::is_element_shown(const StringName &p_element) const {
 		return false;
 	}
 	for (Node *selected : EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list()) {
-		if (selected == node || node->is_ancestor_of(selected)) {
+		// Its own nodes, not those of an element inside it.
+		NodePath sub;
+		const int element = const_cast<MotionWorkspace *>(this)->_element_for_node(selected, false, &sub);
+		if (element >= 0 && StringName(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, element, "name")) == p_element) {
 			return true;
 		}
 	}
 	return false;
+}
+
+void MotionWorkspace::_element_tree_empty_clicked(const Vector2 &p_position, MouseButton p_button) {
+	if (p_button != MouseButton::LEFT) {
+		return;
+	}
+	element_tree->deselect_all();
+	EditorNode::get_singleton()->get_editor_selection()->clear();
+	inspect_none();
+	timeline->update_rows();
 }
 
 int MotionWorkspace::_get_selected_element() const {
@@ -608,17 +629,30 @@ void MotionWorkspace::_editor_selection_changed() {
 	// showing a clip or a key in the Inspector clears it, and the element's tracks should stay.
 	const List<Node *> selected = EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list();
 	if (selected.is_empty()) {
+		// Clicked off in the viewer: nothing is selected. (Showing a clip or a key in the Inspector
+		// also empties it, and the element's tracks should stay then.)
+		if (InspectorDock::get_inspector_singleton()->get_edited_object() != item_edit) {
+			updating_list = true;
+			element_tree->deselect_all();
+			updating_list = false;
+			timeline->update_rows();
+		}
 		return;
 	}
+	// The elements the selected nodes are in: the nearest one around each (a character riding in a
+	// helicopter is the character's, not the helicopter's).
+	HashSet<StringName> owners;
+	for (Node *n : selected) {
+		NodePath sub;
+		const int element = _element_for_node(n, false, &sub);
+		if (element >= 0) {
+			owners.insert(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, element, "name"));
+		}
+	}
+	_remember_applied(true);
 	updating_list = true;
 	for (TreeItem *item = element_tree->get_root() ? element_tree->get_root()->get_first_child() : nullptr; item; item = item->get_next()) {
-		Node *node = get_element_node(item->get_metadata(0));
-		bool on = false;
-		for (Node *n : selected) {
-			if (node && (n == node || node->is_ancestor_of(n))) {
-				on = true;
-			}
-		}
+		const bool on = owners.has(StringName(item->get_metadata(0)));
 		if (on) {
 			item->select(0);
 		} else {
@@ -652,13 +686,47 @@ void MotionWorkspace::key_bones(Skeleton3D *p_skeleton, const PackedInt32Array &
 	keying_insert_bones(p_skeleton, bones, true, true, false, false);
 }
 
-int MotionWorkspace::_add_element_for(Node *p_node) {
+// Whether a skeleton is the node's own: in it, and not inside another element (or another node
+// being bound with it). A helicopter carrying a character is not an actor; the character is.
+bool MotionWorkspace::_has_own_skeleton(Node *p_node, const LocalVector<Node *> &p_binding) const {
+	if (Object::cast_to<Skeleton3D>(p_node)) {
+		return true;
+	}
+	HashSet<Node *> others;
+	for (Node *n : p_binding) {
+		others.insert(n);
+	}
+	if (motion.is_valid()) {
+		for (const String &name : motion->get_element_names()) {
+			if (Node *n = get_element_node(name)) {
+				others.insert(n);
+			}
+		}
+	}
+	others.erase(p_node);
+	for (const Variant &found : p_node->find_children("*", "Skeleton3D", true, false)) {
+		Node *skeleton = Object::cast_to<Node>(found);
+		bool own = true;
+		for (Node *n = skeleton; n && n != p_node; n = n->get_parent()) {
+			if (others.has(n)) {
+				own = false;
+				break;
+			}
+		}
+		if (own) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int MotionWorkspace::_add_element_for(Node *p_node, const LocalVector<Node *> &p_binding) {
 	Node *root = _get_scene_root();
 	ERR_FAIL_NULL_V(root, -1);
 	MotionAnimation::ElementKind kind = MotionAnimation::KIND_NODE;
 	if (Object::cast_to<Camera3D>(p_node)) {
 		kind = MotionAnimation::KIND_CAMERA;
-	} else if (Object::cast_to<Skeleton3D>(p_node) || !p_node->find_children("*", "Skeleton3D", true, false).is_empty()) {
+	} else if (_has_own_skeleton(p_node, p_binding)) {
 		kind = MotionAnimation::KIND_ACTOR;
 	}
 	NodePath path;
@@ -678,22 +746,35 @@ void MotionWorkspace::bind_nodes(const Array &p_nodes) {
 	}
 	const bool own = begin_edit();
 	int added = 0;
+	LocalVector<Node *> binding;
 	for (const Variant &entry : p_nodes) {
 		Node *node = Object::cast_to<Node>(entry.get_validated_object());
 		if (!node && entry.get_type() == Variant::NODE_PATH) {
 			node = get_tree()->get_root()->get_node_or_null(NodePath(entry));
 		}
-		if (!node || (node != root && !root->is_ancestor_of(node))) {
-			continue;
+		if (node && (node == root || root->is_ancestor_of(node))) {
+			binding.push_back(node);
 		}
+	}
+	for (Node *node : binding) {
 		bool known = false;
 		for (const String &name : motion->get_element_names()) {
 			if (get_element_node(name) == node) {
 				known = true;
 			}
 		}
-		if (!known && _add_element_for(node) >= 0) {
+		if (!known && _add_element_for(node, binding) >= 0) {
 			added++;
+		}
+	}
+	// An actor that carries a character bound now, and has no skeleton of its own, is a node.
+	for (int i = 0; added > 0 && i < motion->get_item_count(MotionAnimation::LIST_ELEMENTS); i++) {
+		if (int(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, i, "kind")) != MotionAnimation::KIND_ACTOR) {
+			continue;
+		}
+		Node *node = get_element_node(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, i, "name"));
+		if (node && !_has_own_skeleton(node, binding)) {
+			motion->set_item_field(MotionAnimation::LIST_ELEMENTS, i, "kind", MotionAnimation::KIND_NODE);
 		}
 	}
 	if (!own) {
@@ -887,10 +968,294 @@ void MotionWorkspace::_sync_owned_transforms() {
 }
 
 void MotionWorkspace::_history_changed() {
+	// Emitted when an action is committed (not on undo or redo, which emit version_changed).
+	if (!active || motion.is_null() || auto_key_queued) {
+		return;
+	}
+	auto_key_queued = true;
+	callable_mp(this, &MotionWorkspace::_after_commit).call_deferred();
+}
+
+void MotionWorkspace::_after_commit() {
+	auto_key_queued = false;
 	if (!active || motion.is_null()) {
 		return;
 	}
-	callable_mp(this, &MotionWorkspace::_sync_owned_transforms).call_deferred();
+	if (auto_key && !editing && !is_playing()) {
+		LocalVector<LivePose> changes;
+		_unkeyed_changes(changes);
+		// The camera being piloted moves with the view all the time: Key keys it.
+		Camera3D *piloted = pilot ? ObjectDB::get_instance<Camera3D>(pilot_camera) : nullptr;
+		for (uint32_t i = 0; i < changes.size(); i++) {
+			if (piloted && changes[i].node == piloted->get_instance_id()) {
+				changes.remove_at(i--);
+			}
+		}
+		if (!changes.is_empty()) {
+			const bool own = begin_edit();
+			_key_live_changes(changes);
+			if (own) {
+				commit_edit(TTR("Auto Key"));
+			}
+		}
+	}
+	_sync_owned_transforms();
+}
+
+// Unkeyed changes.
+
+void MotionWorkspace::_update_live_targets() {
+	if (live_targets_version == change_count) {
+		return;
+	}
+	live_targets_version = change_count;
+	live_nodes.clear();
+	live_skeletons.clear();
+	if (motion.is_null()) {
+		return;
+	}
+	HashSet<ObjectID> seen;
+	const auto add_node = [&](Node *p_node) {
+		if (Object::cast_to<Node3D>(p_node) && !seen.has(p_node->get_instance_id())) {
+			seen.insert(p_node->get_instance_id());
+			live_nodes.push_back(p_node->get_instance_id());
+		}
+	};
+	for (int i = 0; i < motion->get_item_count(MotionAnimation::LIST_ELEMENTS); i++) {
+		Node *node = get_element_node(motion->get_item_field(MotionAnimation::LIST_ELEMENTS, i, "name"));
+		if (!node) {
+			continue;
+		}
+		add_node(node);
+		// The skeletons in it: a character's bones.
+		TypedArray<Node> skeletons = node->find_children("*", "Skeleton3D", true, false);
+		if (Object::cast_to<Skeleton3D>(node)) {
+			skeletons.push_back(node);
+		}
+		for (int s = 0; s < skeletons.size(); s++) {
+			Node *skeleton = Object::cast_to<Node>(skeletons[s]);
+			if (skeleton && !seen.has(skeleton->get_instance_id())) {
+				seen.insert(skeleton->get_instance_id());
+				live_skeletons.push_back(skeleton->get_instance_id());
+			}
+		}
+	}
+	// Nodes inside elements that have transform tracks.
+	const Ref<Animation> animation = motion->get_animation();
+	for (int t = 0; animation.is_valid() && t < animation->get_track_count(); t++) {
+		const Animation::TrackType type = animation->track_get_type(t);
+		if ((type == Animation::TYPE_POSITION_3D || type == Animation::TYPE_ROTATION_3D || type == Animation::TYPE_SCALE_3D) && animation->track_get_path(t).get_subname_count() == 0) {
+			add_node(_track_node(animation->track_get_path(t)));
+		}
+	}
+}
+
+void MotionWorkspace::_capture_live(LocalVector<LivePose> &r_poses) {
+	_update_live_targets();
+	r_poses.clear();
+	for (const ObjectID &id : live_nodes) {
+		if (Node3D *node = ObjectDB::get_instance<Node3D>(id)) {
+			LivePose pose;
+			pose.node = id;
+			pose.transform = node->get_transform();
+			r_poses.push_back(pose);
+		}
+	}
+	// Selected nodes inside an element (a prop in a character's hand).
+	for (Node *selected : EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list()) {
+		NodePath sub;
+		Node3D *node = Object::cast_to<Node3D>(selected);
+		if (node && !live_nodes.has(node->get_instance_id()) && _element_for_node(node, false, &sub) >= 0) {
+			LivePose pose;
+			pose.node = node->get_instance_id();
+			pose.transform = node->get_transform();
+			r_poses.push_back(pose);
+		}
+	}
+	for (const ObjectID &id : live_skeletons) {
+		Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(id);
+		if (!skeleton) {
+			continue;
+		}
+		for (int bone = 0; bone < skeleton->get_bone_count(); bone++) {
+			LivePose pose;
+			pose.node = id;
+			pose.bone = bone;
+			pose.position = skeleton->get_bone_pose_position(bone);
+			pose.rotation = skeleton->get_bone_pose_rotation(bone);
+			pose.scale = skeleton->get_bone_pose_scale(bone);
+			r_poses.push_back(pose);
+		}
+	}
+}
+
+static uint64_t live_pose_key(const ObjectID &p_node, int p_bone) {
+	return hash_murmur3_one_64(uint64_t(p_node), hash_murmur3_one_32(uint32_t(p_bone + 1)));
+}
+
+void MotionWorkspace::_remember_applied(bool p_add_only) {
+	MotionPlayer *preview = _get_preview();
+	if (!preview || !preview->is_active()) {
+		applied_valid = false;
+		return;
+	}
+	if (!p_add_only || !applied_valid) {
+		_capture_live(applied);
+		applied_valid = true;
+		return;
+	}
+	// A node selected now: what it is now is what the preview left it as.
+	LocalVector<LivePose> live;
+	_capture_live(live);
+	HashSet<uint64_t> known;
+	for (const LivePose &pose : applied) {
+		known.insert(live_pose_key(pose.node, pose.bone));
+	}
+	for (const LivePose &pose : live) {
+		if (!known.has(live_pose_key(pose.node, pose.bone))) {
+			applied.push_back(pose);
+		}
+	}
+}
+
+void MotionWorkspace::_unkeyed_changes(LocalVector<LivePose> &r_changes) {
+	r_changes.clear();
+	if (!applied_valid) {
+		return;
+	}
+	HashMap<uint64_t, uint32_t> index;
+	for (uint32_t i = 0; i < applied.size(); i++) {
+		index[live_pose_key(applied[i].node, applied[i].bone)] = i;
+	}
+	LocalVector<LivePose> live;
+	_capture_live(live);
+	for (const LivePose &pose : live) {
+		const uint32_t *found = index.getptr(live_pose_key(pose.node, pose.bone));
+		if (!found) {
+			continue;
+		}
+		const LivePose &was = applied[*found];
+		const bool same = pose.bone < 0 ? pose.transform.is_equal_approx(was.transform) : (pose.position.is_equal_approx(was.position) && (pose.rotation.is_equal_approx(was.rotation) || pose.rotation.is_equal_approx(-was.rotation)) && pose.scale.is_equal_approx(was.scale));
+		if (!same) {
+			r_changes.push_back(pose);
+		}
+	}
+}
+
+void MotionWorkspace::_put_back(const LocalVector<LivePose> &p_changes) {
+	for (const LivePose &pose : p_changes) {
+		if (pose.bone < 0) {
+			if (Node3D *node = ObjectDB::get_instance<Node3D>(pose.node)) {
+				node->set_transform(pose.transform);
+			}
+		} else if (Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(pose.node)) {
+			if (pose.bone < skeleton->get_bone_count()) {
+				skeleton->set_bone_pose_position(pose.bone, pose.position);
+				skeleton->set_bone_pose_rotation(pose.bone, pose.rotation);
+				skeleton->set_bone_pose_scale(pose.bone, pose.scale);
+			}
+		}
+	}
+}
+
+void MotionWorkspace::_rebuild_preview(MotionPlayer *p_preview) {
+	LocalVector<LivePose> changes;
+	if (p_preview->is_active()) {
+		_unkeyed_changes(changes);
+	}
+	p_preview->preview_rebuild(playhead);
+	_remember_applied();
+	_put_back(changes);
+}
+
+void MotionWorkspace::begin_sampling() {
+	if (sampling_depth++ == 0) {
+		_unkeyed_changes(sampling_changes);
+	}
+}
+
+void MotionWorkspace::end_sampling() {
+	ERR_FAIL_COND(sampling_depth <= 0);
+	if (--sampling_depth == 0) {
+		_put_back(sampling_changes);
+		sampling_changes.clear();
+	}
+}
+
+PackedStringArray MotionWorkspace::get_unkeyed_changes() {
+	PackedStringArray result;
+	LocalVector<LivePose> changes;
+	_unkeyed_changes(changes);
+	Node *root = _get_scene_root();
+	for (const LivePose &pose : changes) {
+		Node *node = ObjectDB::get_instance<Node>(pose.node);
+		if (!node || !root) {
+			continue;
+		}
+		String path = String(root->get_path_to(node));
+		if (pose.bone >= 0) {
+			path += ":" + Object::cast_to<Skeleton3D>(node)->get_bone_name(pose.bone);
+		}
+		result.push_back(path);
+	}
+	return result;
+}
+
+// Keys what was moved by hand, at the playhead: what changed, and what already has keys.
+void MotionWorkspace::_key_live_changes(const LocalVector<LivePose> &p_changes) {
+	HashMap<uint64_t, uint32_t> index;
+	for (uint32_t i = 0; i < applied.size(); i++) {
+		index[live_pose_key(applied[i].node, applied[i].bone)] = i;
+	}
+	const Ref<Animation> animation = motion->get_animation();
+	for (const LivePose &pose : p_changes) {
+		Node *node = ObjectDB::get_instance<Node>(pose.node);
+		NodePath sub;
+		const int element = node ? _element_for_node(node, false, &sub) : -1;
+		const uint32_t *found = index.getptr(live_pose_key(pose.node, pose.bone));
+		if (element < 0 || !found) {
+			continue;
+		}
+		const LivePose &was = applied[*found];
+		const StringName name = motion->get_item_field(MotionAnimation::LIST_ELEMENTS, element, "name");
+		Vector<StringName> subnames;
+		Vector3 position;
+		Quaternion rotation;
+		Vector3 scale;
+		bool moved, turned, scaled;
+		if (pose.bone >= 0) {
+			Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(node);
+			subnames.push_back(skeleton->get_bone_name(pose.bone));
+			position = pose.position / skeleton->get_motion_scale();
+			rotation = pose.rotation;
+			scale = pose.scale;
+			moved = !pose.position.is_equal_approx(was.position);
+			turned = !pose.rotation.is_equal_approx(was.rotation) && !pose.rotation.is_equal_approx(-was.rotation);
+			scaled = !pose.scale.is_equal_approx(was.scale);
+		} else {
+			position = pose.transform.origin;
+			rotation = pose.transform.basis.get_rotation_quaternion();
+			scale = pose.transform.basis.get_scale();
+			moved = !position.is_equal_approx(was.transform.origin);
+			turned = !pose.transform.basis.orthonormalized().is_equal_approx(was.transform.basis.orthonormalized());
+			scaled = !scale.is_equal_approx(was.transform.basis.get_scale());
+		}
+		const NodePath path = _make_path(name, sub, subnames);
+		if (moved || animation->find_track(path, Animation::TYPE_POSITION_3D) >= 0) {
+			_insert_key(path, Animation::TYPE_POSITION_3D, position);
+		}
+		if (turned || animation->find_track(path, Animation::TYPE_ROTATION_3D) >= 0) {
+			_insert_key(path, Animation::TYPE_ROTATION_3D, rotation);
+		}
+		if (scaled || animation->find_track(path, Animation::TYPE_SCALE_3D) >= 0) {
+			_insert_key(path, Animation::TYPE_SCALE_3D, scale);
+		}
+	}
+}
+
+void MotionWorkspace::set_auto_key(bool p_auto_key) {
+	auto_key = p_auto_key;
+	auto_key_button->set_pressed_no_signal(auto_key);
 }
 
 // Keys.
@@ -1520,6 +1885,21 @@ void MotionWorkspace::set_time_selection(double p_ramp_in, double p_hold_in, dou
 	set_time_selection_value(selection);
 }
 
+void MotionWorkspace::time_selection_edge_at_playhead(int p_handle) {
+	if (motion.is_null()) {
+		return;
+	}
+	MotionTimeSelection selection = time_selection;
+	const double time = snap_time(playhead);
+	if (!selection.active) {
+		// A new one: the hold at the playhead, with half-second ramps.
+		selection.set(MAX(0.0, time - 0.5), time, time, MIN(motion->get_length(), time + 0.5));
+	} else {
+		selection.move_handle(p_handle, time);
+	}
+	set_time_selection_value(selection);
+}
+
 void MotionWorkspace::clear_time_selection() {
 	MotionTimeSelection selection = time_selection;
 	selection.active = false;
@@ -1566,7 +1946,7 @@ void MotionWorkspace::time_selection_operation(int p_operation) {
 				MotionFalloff::blend_to(animation, track, time_selection, frame, _track_rest(animation->track_get_path(track), animation->track_get_type(track)));
 				break;
 			case TIME_SMOOTH:
-				MotionFalloff::smooth(animation, track, time_selection);
+				MotionFalloff::smooth(animation, track, time_selection, frame);
 				break;
 			case TIME_THIN:
 				thinned += MotionFalloff::thin(animation, track, time_selection);
@@ -1574,7 +1954,7 @@ void MotionWorkspace::time_selection_operation(int p_operation) {
 		}
 	}
 	if (own) {
-		static const char *names[] = { TTRC("Hold the Pose"), TTRC("Blend to Rest"), TTRC("Smooth Keys"), TTRC("Thin Keys") };
+		static const char *names[] = { TTRC("Hold the Pose"), TTRC("Blend to Rest"), TTRC("Smooth"), TTRC("Thin Keys") };
 		commit_edit(TTRGET(names[CLAMP(p_operation, 0, 3)]));
 	}
 	if (p_operation == TIME_THIN) {
@@ -1591,6 +1971,9 @@ void MotionWorkspace::_time_menu_pressed(int p_id) {
 		}
 	} else if (p_id == TIME_MENU_CLEAR) {
 		clear_time_selection();
+	} else if (p_id >= TIME_MENU_HOLD_IN && p_id <= TIME_MENU_RAMP_OUT) {
+		static const int handles[] = { MotionTimeSelection::HOLD_IN, MotionTimeSelection::HOLD_OUT, MotionTimeSelection::RAMP_IN, MotionTimeSelection::RAMP_OUT };
+		time_selection_edge_at_playhead(handles[p_id - TIME_MENU_HOLD_IN]);
 	} else {
 		time_selection_operation(p_id);
 	}
@@ -1658,11 +2041,256 @@ void MotionWorkspace::set_playhead(double p_time) {
 	MotionPlayer *preview = _get_preview();
 	if (preview && preview->is_active()) {
 		preview->seek(playhead);
+		_remember_applied();
 	}
 	timeline->queue_redraw();
 	_update_timecode();
 	if (Node3DEditor::get_singleton()) {
 		Node3DEditor::get_singleton()->update_transform_gizmo();
+	}
+}
+
+// Shortcuts.
+
+static const struct {
+	const char *name;
+	const char *title;
+	Key key;
+} motion_shortcuts[MotionWorkspace::SHORTCUT_MAX] = {
+	{ "play_pause", TTRC("Play/Pause"), Key::SPACE },
+	{ "play_from_start", TTRC("Play from Start"), Key::NONE },
+	{ "go_to_start", TTRC("Go to Start"), Key::HOME },
+	{ "go_to_end", TTRC("Go to End"), Key::END },
+	{ "previous_frame", TTRC("Previous Frame"), Key::LEFT },
+	{ "next_frame", TTRC("Next Frame"), Key::RIGHT },
+	{ "previous_key", TTRC("Previous Key"), Key::DOWN },
+	{ "next_key", TTRC("Next Key"), Key::UP },
+	{ "key", TTRC("Key Selection"), Key::K },
+	{ "auto_key", TTRC("Auto Key"), Key::NONE },
+	{ "hold_start", TTRC("Hold Starts at the Playhead"), Key::BRACKETLEFT },
+	{ "hold_end", TTRC("Hold Ends at the Playhead"), Key::BRACKETRIGHT },
+	{ "ramp_start", TTRC("Ramp Starts at the Playhead"), Key::NONE },
+	{ "ramp_end", TTRC("Ramp Ends at the Playhead"), Key::NONE },
+	{ "clear_time_selection", TTRC("Clear Time Selection"), Key::NONE },
+	{ "smooth", TTRC("Smooth"), Key::NONE },
+	{ "shot_view", TTRC("Shot View"), Key::C },
+	{ "pilot", TTRC("Pilot Shot Camera"), Key::NONE },
+	{ "monitor", TTRC("Shot Monitor"), Key::NONE },
+	{ "graph", TTRC("Graph View"), Key::NONE },
+	{ "show_all", TTRC("Show All Tracks"), Key::NONE },
+	{ "motion_path", TTRC("Motion Path"), Key::NONE },
+	{ "onion_skin", TTRC("Onion Skin"), Key::NONE },
+};
+
+String MotionWorkspace::_shortcut_path(TabShortcut p_shortcut) {
+	return String("motion_editor/") + motion_shortcuts[p_shortcut].name;
+}
+
+void MotionWorkspace::_register_shortcuts() {
+	ED_SHORTCUT("motion_editor/play_from_start", motion_shortcuts[SHORTCUT_PLAY_FROM_START].title, KeyModifierMask::SHIFT | Key::SPACE);
+	ED_SHORTCUT("motion_editor/pilot", motion_shortcuts[SHORTCUT_PILOT].title, KeyModifierMask::SHIFT | Key::C);
+	ED_SHORTCUT("motion_editor/graph", motion_shortcuts[SHORTCUT_GRAPH].title, KeyModifierMask::CTRL | Key::TAB);
+	ED_SHORTCUT("motion_editor/auto_key", motion_shortcuts[SHORTCUT_AUTO_KEY].title, KeyModifierMask::SHIFT | Key::K);
+	ED_SHORTCUT("motion_editor/ramp_start", motion_shortcuts[SHORTCUT_RAMP_START].title, KeyModifierMask::SHIFT | Key::BRACKETLEFT);
+	ED_SHORTCUT("motion_editor/ramp_end", motion_shortcuts[SHORTCUT_RAMP_END].title, KeyModifierMask::SHIFT | Key::BRACKETRIGHT);
+	ED_SHORTCUT("motion_editor/clear_time_selection", motion_shortcuts[SHORTCUT_CLEAR_TIME_SELECTION].title, KeyModifierMask::ALT | Key::BRACKETLEFT);
+	ED_SHORTCUT("motion_editor/smooth", motion_shortcuts[SHORTCUT_SMOOTH].title, KeyModifierMask::ALT | Key::S);
+	for (int i = 0; i < SHORTCUT_MAX; i++) {
+		// The ones with a modifier are registered above; asking again keeps them.
+		if (i != SHORTCUT_PLAY_FROM_START && i != SHORTCUT_PILOT && i != SHORTCUT_GRAPH && i != SHORTCUT_AUTO_KEY && i != SHORTCUT_RAMP_START && i != SHORTCUT_RAMP_END && i != SHORTCUT_CLEAR_TIME_SELECTION && i != SHORTCUT_SMOOTH) {
+			ED_SHORTCUT(_shortcut_path(TabShortcut(i)), motion_shortcuts[i].title, motion_shortcuts[i].key);
+		}
+	}
+}
+
+bool MotionWorkspace::_can_use_shortcut(const Ref<InputEventKey> &p_key) const {
+	// Typing comes first.
+	Control *focus = get_viewport()->gui_get_focus_owner();
+	if (Object::cast_to<LineEdit>(focus) || Object::cast_to<TextEdit>(focus)) {
+		return false;
+	}
+	// So do flying through the view (WASD), a move being made and a drag.
+	if (Node3DEditor::get_singleton()) {
+		for (int i = 0; i < Node3DEditor::VIEWPORTS_COUNT; i++) {
+			if (Node3DEditor::get_singleton()->get_editor_viewport(i)->is_navigating_or_transforming()) {
+				return false;
+			}
+		}
+	}
+	if (timeline->is_dragging() || graph->is_modal()) {
+		return false;
+	}
+	if (!focus) {
+		return true;
+	}
+	// The Graph Editor's own keys win while it has the focus.
+	if (graph == focus || graph->is_ancestor_of(focus)) {
+		List<String> names;
+		EditorSettings::get_singleton()->get_shortcut_list(&names);
+		for (const String &name : names) {
+			if (name.begins_with("graph_editor/") && ED_IS_SHORTCUT(name, p_key)) {
+				return false;
+			}
+		}
+	}
+	// Arrows, Home and End move within another panel's list or slider.
+	const Key code = p_key->get_keycode();
+	if (code == Key::LEFT || code == Key::RIGHT || code == Key::UP || code == Key::DOWN || code == Key::HOME || code == Key::END) {
+		const bool in_tab = is_ancestor_of(focus) || timeline_panel->is_ancestor_of(focus);
+		if (!in_tab && (Object::cast_to<Tree>(focus) || Object::cast_to<ItemList>(focus) || Object::cast_to<Range>(focus))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void MotionWorkspace::input(const Ref<InputEvent> &p_event) {
+	const Ref<InputEventKey> key = p_event;
+	if (!active || key.is_null()) {
+		return;
+	}
+	if (!key->is_pressed()) {
+		if (taken_keys.erase(key->get_keycode())) {
+			get_viewport()->set_input_as_handled();
+		}
+		return;
+	}
+	int found = -1;
+	for (int i = 0; i < SHORTCUT_MAX; i++) {
+		if (ED_IS_SHORTCUT(_shortcut_path(TabShortcut(i)), p_event)) {
+			found = i;
+			break;
+		}
+	}
+	if (found < 0 || !_can_use_shortcut(key)) {
+		return;
+	}
+	taken_keys.insert(key->get_keycode());
+	get_viewport()->set_input_as_handled();
+	// Held down, only stepping repeats.
+	const bool steps = found >= SHORTCUT_PREVIOUS_FRAME && found <= SHORTCUT_NEXT_KEY;
+	if (!key->is_echo() || steps) {
+		_run_shortcut(TabShortcut(found));
+	}
+}
+
+void MotionWorkspace::_run_shortcut(TabShortcut p_shortcut) {
+	if (motion.is_null()) {
+		show_message(TTR("Open or make a cutscene first."));
+		return;
+	}
+	MotionPlayer *preview = _get_preview();
+	const bool playing = preview && preview->get_state() == MotionPlayer::STATE_PLAYING;
+	// Going somewhere in time stops playback there.
+	if (playing && p_shortcut >= SHORTCUT_GO_TO_START && p_shortcut <= SHORTCUT_NEXT_KEY) {
+		preview->pause();
+	}
+	const double frame = 1.0 / MAX(1.0, motion->get_fps());
+	switch (p_shortcut) {
+		case SHORTCUT_PLAY_PAUSE: {
+			_play_pressed();
+		} break;
+		case SHORTCUT_PLAY_FROM_START: {
+			_rewind_pressed();
+			_play_pressed();
+		} break;
+		case SHORTCUT_GO_TO_START: {
+			_rewind_pressed();
+		} break;
+		case SHORTCUT_GO_TO_END: {
+			set_playhead(motion->get_length());
+			timeline->ensure_playhead_visible();
+		} break;
+		case SHORTCUT_PREVIOUS_FRAME:
+		case SHORTCUT_NEXT_FRAME: {
+			set_playhead(snap_time(playhead + (p_shortcut == SHORTCUT_NEXT_FRAME ? frame : -frame)));
+			timeline->ensure_playhead_visible();
+		} break;
+		case SHORTCUT_PREVIOUS_KEY:
+		case SHORTCUT_NEXT_KEY: {
+			_jump_to_key(p_shortcut == SHORTCUT_NEXT_KEY);
+		} break;
+		case SHORTCUT_KEY: {
+			_key_pressed();
+		} break;
+		case SHORTCUT_HOLD_START: {
+			time_selection_edge_at_playhead(MotionTimeSelection::HOLD_IN);
+		} break;
+		case SHORTCUT_HOLD_END: {
+			time_selection_edge_at_playhead(MotionTimeSelection::HOLD_OUT);
+		} break;
+		case SHORTCUT_RAMP_START: {
+			time_selection_edge_at_playhead(MotionTimeSelection::RAMP_IN);
+		} break;
+		case SHORTCUT_RAMP_END: {
+			time_selection_edge_at_playhead(MotionTimeSelection::RAMP_OUT);
+		} break;
+		case SHORTCUT_CLEAR_TIME_SELECTION: {
+			clear_time_selection();
+		} break;
+		case SHORTCUT_SMOOTH: {
+			time_selection_operation(TIME_SMOOTH);
+		} break;
+		case SHORTCUT_AUTO_KEY: {
+			auto_key_button->set_pressed(!auto_key_button->is_pressed());
+		} break;
+		case SHORTCUT_SHOT_VIEW: {
+			shot_button->set_pressed(!shot_button->is_pressed());
+		} break;
+		case SHORTCUT_PILOT: {
+			pilot_button->set_pressed(!pilot_button->is_pressed());
+		} break;
+		case SHORTCUT_MONITOR: {
+			monitor_button->set_pressed(!monitor_button->is_pressed());
+		} break;
+		case SHORTCUT_GRAPH: {
+			set_graph_view(!is_graph_view());
+		} break;
+		case SHORTCUT_SHOW_ALL: {
+			show_all_button->set_pressed(!show_all_button->is_pressed());
+		} break;
+		case SHORTCUT_MOTION_PATH: {
+			path_button->set_pressed(!path_button->is_pressed());
+		} break;
+		case SHORTCUT_ONION_SKIN: {
+			onion_button->set_pressed(!onion_button->is_pressed());
+		} break;
+		case SHORTCUT_MAX: {
+		} break;
+	}
+}
+
+// The nearest key or shot start before or after the playhead, of the tracks the timeline shows
+// (of all of them when it shows none).
+void MotionWorkspace::_jump_to_key(bool p_next) {
+	const Ref<Animation> animation = motion->get_animation();
+	const double margin = 0.5 / MAX(1.0, motion->get_fps());
+	double best = -1.0;
+	const auto consider = [&](double p_time) {
+		if (p_next ? (p_time > playhead + margin && (best < 0.0 || p_time < best)) : (p_time < playhead - margin && p_time > best)) {
+			best = p_time;
+		}
+	};
+	bool any_shown = false;
+	for (int pass = 0; pass < 2 && !any_shown; pass++) {
+		for (int t = 0; t < animation->get_track_count(); t++) {
+			const NodePath path = animation->track_get_path(t);
+			const bool shown = path.get_name_count() > 0 && is_element_shown(path.get_name(0)) && is_track_shown(t);
+			if (pass == 0 && !shown) {
+				continue;
+			}
+			any_shown = true;
+			for (int k = 0; k < animation->track_get_key_count(t); k++) {
+				consider(animation->track_get_key_time(t, k));
+			}
+		}
+	}
+	for (int i = 0; i < motion->get_item_count(MotionAnimation::LIST_SHOTS); i++) {
+		consider(motion->get_item_field(MotionAnimation::LIST_SHOTS, i, "start"));
+	}
+	if (best >= 0.0) {
+		set_playhead(best);
+		timeline->ensure_playhead_visible();
 	}
 }
 
@@ -1940,6 +2568,8 @@ void MotionWorkspace::set_active(bool p_active) {
 	timeline_panel->set_visible(active);
 	set_visible(active);
 	set_process(active);
+	set_process_input(active);
+	taken_keys.clear();
 	if (active) {
 		_apply_full_space(true);
 		AnimationPlayerEditor::set_keying_target(this);
@@ -1974,6 +2604,7 @@ Dictionary MotionWorkspace::get_layout() const {
 	layout["onion_skin"] = controls->is_showing_onion();
 	layout["timeline"] = timeline->get_layout();
 	layout["graph"] = is_graph_view();
+	layout["auto_key"] = auto_key;
 	if (motion.is_valid() && !motion->get_path().is_empty() && !motion->get_path().contains("::")) {
 		layout["open"] = motion->get_path();
 	}
@@ -1989,6 +2620,7 @@ void MotionWorkspace::set_layout(const Dictionary &p_layout) {
 	onion_button->set_pressed_no_signal(controls->is_showing_onion());
 	timeline->set_layout(p_layout.get("timeline", Dictionary()));
 	set_graph_view(p_layout.get("graph", false));
+	set_auto_key(p_layout.get("auto_key", true));
 	show_all_button->set_pressed_no_signal(timeline->is_showing_all());
 	const String open = p_layout.get("open", String());
 	if (motion.is_null() && !open.is_empty() && ResourceLoader::exists(open)) {
@@ -2014,6 +2646,7 @@ void MotionWorkspace::_notification(int p_what) {
 			rewind_button->set_button_icon(get_editor_theme_icon(SNAME("PlayStartBackwards")));
 			play_button->set_button_icon(get_editor_theme_icon(SNAME("MainPlay")));
 			key_button->set_button_icon(get_editor_theme_icon(SNAME("Key")));
+			auto_key_button->set_button_icon(get_editor_theme_icon(SNAME("AutoKey")));
 			shot_button->set_button_icon(get_editor_theme_icon(SNAME("Camera3D")));
 			path_button->set_button_icon(get_editor_theme_icon(SNAME("Path3D")));
 			onion_button->set_button_icon(get_editor_theme_icon(SNAME("Onion")));
@@ -2043,7 +2676,7 @@ void MotionWorkspace::_notification(int p_what) {
 				graph_preview_queued = false;
 				MotionPlayer *graph_preview = _get_preview();
 				if (graph_preview && graph_preview->is_active()) {
-					graph_preview->preview_rebuild(playhead);
+					_rebuild_preview(graph_preview);
 				}
 			}
 			MotionPlayer *preview = _get_preview();
@@ -2055,6 +2688,11 @@ void MotionWorkspace::_notification(int p_what) {
 				preview = _get_preview();
 			}
 			const bool playing = preview && preview->get_state() == MotionPlayer::STATE_PLAYING;
+			if (playing) {
+				applied_valid = false;
+			} else if (!applied_valid && preview && preview->is_active() && !editing) {
+				_remember_applied();
+			}
 			if (playing || (preview && preview->is_active() && preview->get_time() != playhead)) {
 				playhead = preview->get_time();
 				timeline->ensure_playhead_visible();
@@ -2109,6 +2747,7 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_track_shown", "track"), &MotionWorkspace::is_track_shown);
 	ClassDB::bind_method(D_METHOD("set_time_selection", "ramp_in", "hold_in", "hold_out", "ramp_out"), &MotionWorkspace::set_time_selection);
 	ClassDB::bind_method(D_METHOD("clear_time_selection"), &MotionWorkspace::clear_time_selection);
+	ClassDB::bind_method(D_METHOD("time_selection_edge_at_playhead", "handle"), &MotionWorkspace::time_selection_edge_at_playhead);
 	ClassDB::bind_method(D_METHOD("get_time_selection_times"), &MotionWorkspace::get_time_selection_times);
 	ClassDB::bind_method(D_METHOD("set_time_selection_shape", "shape"), &MotionWorkspace::set_time_selection_shape);
 	ClassDB::bind_method(D_METHOD("get_falloff_weight", "time"), &MotionWorkspace::get_falloff_weight);
@@ -2120,6 +2759,9 @@ void MotionWorkspace::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_monitor_shown"), &MotionWorkspace::is_monitor_shown);
 	ClassDB::bind_method(D_METHOD("bake_to_animation_player", "player"), &MotionWorkspace::bake_to_animation_player);
 	ClassDB::bind_method(D_METHOD("show_guide"), &MotionWorkspace::show_guide);
+	ClassDB::bind_method(D_METHOD("set_auto_key", "auto_key"), &MotionWorkspace::set_auto_key);
+	ClassDB::bind_method(D_METHOD("is_auto_key"), &MotionWorkspace::is_auto_key);
+	ClassDB::bind_method(D_METHOD("get_unkeyed_changes"), &MotionWorkspace::get_unkeyed_changes);
 	ClassDB::bind_method(D_METHOD("is_graph_view"), &MotionWorkspace::is_graph_view);
 	ClassDB::bind_method(D_METHOD("get_graph_editor"), &MotionWorkspace::get_graph_editor);
 }
@@ -2131,7 +2773,15 @@ static Button *make_flat_button(const String &p_tooltip) {
 	return button;
 }
 
+// The button's tooltip names the shortcut, as rebound. The context is the button itself: the tab
+// reads the keys (input()), not the button.
+static void show_shortcut(Button *p_button, const Ref<Shortcut> &p_shortcut) {
+	p_button->set_shortcut(p_shortcut);
+	p_button->set_shortcut_context(p_button);
+}
+
 MotionWorkspace::MotionWorkspace() {
+	_register_shortcuts();
 	set_name(TTRC("Motion"));
 	set_custom_minimum_size(Size2(230 * EDSCALE, 0));
 
@@ -2158,6 +2808,7 @@ MotionWorkspace::MotionWorkspace() {
 	file_popup->set_item_tooltip(-1, TTRC("An ordinary animation of this cutscene, in the AnimationPlayer selected in the level or in a new one. Cameras cut through their Current, on/off keys become Visible and Process Mode. What an AnimationPlayer can't do (the cutscene's own elements, subtitles, camera blends, most sounds) is left out and listed."));
 	file_popup->add_separator();
 	file_popup->add_item(TTRC("Guide"), FILE_GUIDE);
+	file_popup->add_item(TTRC("Keyboard Shortcuts..."), FILE_SHORTCUTS);
 	file_popup->connect(SceneStringName(id_pressed), callable_mp(this, &MotionWorkspace::_file_menu_pressed));
 	toolbar->add_child(file_menu);
 	stage_button = make_flat_button(String());
@@ -2181,6 +2832,11 @@ MotionWorkspace::MotionWorkspace() {
 	key_button->set_text(TTRC("Key"));
 	key_button->connect(SceneStringName(pressed), callable_mp(this, &MotionWorkspace::_key_pressed));
 	toolbar->add_child(key_button);
+	auto_key_button = make_flat_button(TTRC("Auto Key: what you move or pose is keyed at the playhead as soon as you let go, with no need to press Key.\nTurned off, a change stays until you go to another time; press Key to keep it."));
+	auto_key_button->set_toggle_mode(true);
+	auto_key_button->set_pressed_no_signal(auto_key);
+	auto_key_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::set_auto_key));
+	toolbar->add_child(auto_key_button);
 	shot_button = make_flat_button(TTRC("Shot View: look through the shot's camera at the playhead, with its subtitles."));
 	shot_button->set_toggle_mode(true);
 	shot_button->connect(SceneStringName(toggled), callable_mp(this, &MotionWorkspace::_shot_toggled));
@@ -2249,6 +2905,8 @@ MotionWorkspace::MotionWorkspace() {
 	element_tree->connect("multi_selected", callable_mp(this, &MotionWorkspace::_element_selected).unbind(3));
 	element_tree->connect("item_edited", callable_mp(this, &MotionWorkspace::_element_edited));
 	element_tree->connect("item_activated", callable_mp(this, &MotionWorkspace::_element_activated));
+	element_tree->connect("empty_clicked", callable_mp(this, &MotionWorkspace::_element_tree_empty_clicked));
+	element_tree->set_tooltip_text(TTRC("Click an element to select it, Ctrl+click to add or take one away, click empty space to select none."));
 	element_tree->set_drag_forwarding(callable_mp(this, &MotionWorkspace::_list_drag_data), callable_mp(this, &MotionWorkspace::_list_can_drop), callable_mp(this, &MotionWorkspace::_list_drop));
 	add_child(element_tree);
 
@@ -2285,16 +2943,26 @@ MotionWorkspace::MotionWorkspace() {
 		guide_text->set_custom_minimum_size(Size2(560, 460) * EDSCALE);
 		guide_text->set_text(TTR("[b]1. Start.[/b] Open the level the cutscene plays in, then this tab. Cutscene > New Cutscene.\n\n"
 								 "[b]2. Bind.[/b] Select what moves (a character, a door, a camera) and press Bind. [b]+[/b] adds the cutscene's own camera, point or scene instance.\n\n"
-								 "[b]3. Pose and key.[/b] Move the playhead, move or pose an element, press Key. A character's rig controls are listed under the elements: select one, move its handle, key. Motion Path and Onion Skin show where things go.\n\n"
-								 "[b]4. Change the motion, not a frame.[/b] Shift+drag on the ruler for a time selection. A key inside it changes the motion around the playhead with a falloff. Time Selection: Hold, Rest, Smooth, Thin.\n\n"
+								 "[b]3. Pose and key.[/b] Move the playhead, then move or pose an element: with Auto Key on (the key button with the dot) it is keyed when you let go. A character's rig controls are listed under the elements: select one, move its handle. Motion Path and Onion Skin show where things go.\n\n"
+								 "[b]4. Falloff: change the motion, not a frame.[/b] Make a time selection: Shift+drag on the ruler, or [ and ] at the playhead (Shift+[ and Shift+] for the ramps). A pose made inside it changes the motion around the playhead, fading out through the ramps. Time Selection > Smooth (Alt+S) softens the motion in it. Alt+[ clears it.\n\n"
 								 "[b]5. Shape the curves.[/b] Graph shows the shown tracks as curves (G grab, S scale, T interpolation, V handles).\n\n"
 								 "[b]6. Shots.[/b] Select a camera element and press the Shots lane's [b]+[/b]: from there on, that camera is on screen. Shot View looks through it. Pilot flies it with the view's navigation; Key keys it. The Monitor shows the shot while you work.\n\n"
 								 "[b]7. Sound, subtitles, events.[/b] Drop audio on the timeline. The Subtitles and Events lanes' [b]+[/b] add lines, method calls and transmissions.\n\n"
 								 "[b]8. Save and play.[/b] Cutscene > Save. From the level's script:\n[code]await MotionPlayer.play_file(\"res://cutscenes/outro.maa\", self).finished[/code]\n\n"
-								 "[b]9. Or bake.[/b] Cutscene > Bake to AnimationPlayer makes an ordinary animation of it in the level."));
+								 "[b]9. Or bake.[/b] Cutscene > Bake to AnimationPlayer makes an ordinary animation of it in the level.\n\n"
+								 "[b]Keys.[/b] Space plays and pauses, Shift+Space from the start, Home and End, Left and Right a frame, Up and Down the next key, K keys, Shift+K Auto Key, [ and ] the time selection, Alt+S Smooth, C Shot View, Shift+C Pilot, Ctrl+Tab the Graph. Cutscene > Keyboard Shortcuts rebinds them."));
 		guide_dialog->add_child(guide_text);
 	}
 	add_child(guide_dialog);
+	show_shortcut(rewind_button, ED_GET_SHORTCUT("motion_editor/go_to_start"));
+	show_shortcut(play_button, ED_GET_SHORTCUT("motion_editor/play_pause"));
+	show_shortcut(key_button, ED_GET_SHORTCUT("motion_editor/key"));
+	show_shortcut(auto_key_button, ED_GET_SHORTCUT("motion_editor/auto_key"));
+	show_shortcut(shot_button, ED_GET_SHORTCUT("motion_editor/shot_view"));
+	show_shortcut(pilot_button, ED_GET_SHORTCUT("motion_editor/pilot"));
+	show_shortcut(monitor_button, ED_GET_SHORTCUT("motion_editor/monitor"));
+	show_shortcut(path_button, ED_GET_SHORTCUT("motion_editor/motion_path"));
+	show_shortcut(onion_button, ED_GET_SHORTCUT("motion_editor/onion_skin"));
 	path_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_path));
 	onion_button->connect(SceneStringName(toggled), callable_mp(controls, &MotionControls::set_show_onion));
 
@@ -2307,7 +2975,7 @@ MotionWorkspace::MotionWorkspace() {
 	timeline_label->set_theme_type_variation("HeaderSmall");
 	timeline_bar->add_child(timeline_label);
 	Label *timeline_help = memnew(Label);
-	timeline_help->set_text(TTRC("Ctrl+wheel zooms, middle drag pans, Delete removes, + adds at the playhead."));
+	timeline_help->set_text(TTRC("Shift+drag the ruler, or [ and ], for a time selection with falloff. Ctrl+wheel zooms, middle drag pans, Delete removes."));
 	timeline_help->set_h_size_flags(SIZE_EXPAND_FILL);
 	timeline_help->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	timeline_help->set_modulate(Color(1, 1, 1, 0.55));
@@ -2316,6 +2984,7 @@ MotionWorkspace::MotionWorkspace() {
 	show_all_button->set_text(TTRC("Show All"));
 	show_all_button->set_toggle_mode(true);
 	timeline_bar->add_child(show_all_button);
+	show_shortcut(show_all_button, ED_GET_SHORTCUT("motion_editor/show_all"));
 	event_menu = memnew(MenuButton);
 	event_menu->hide();
 	event_menu->get_popup()->add_item(TTRC("Call Method (on the selected element)"), EVENT_CALL);
@@ -2332,8 +3001,8 @@ MotionWorkspace::MotionWorkspace() {
 		popup->set_item_tooltip(-1, TTRC("The pose at the playhead, held across the selection (faded through the ramps)."));
 		popup->add_item(TTRC("Blend to Rest"), TIME_REST);
 		popup->set_item_tooltip(-1, TTRC("Back toward the rest pose (bones) or where the level has it (nodes) across the selection."));
-		popup->add_item(TTRC("Smooth Keys"), TIME_SMOOTH);
-		popup->set_item_tooltip(-1, TTRC("Each key a little toward its neighbors: takes the jitter out."));
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/smooth"), TIME_SMOOTH);
+		popup->set_item_tooltip(-1, TTRC("Softens the motion: rounds off sudden starts, stops and turns, and takes the jitter out. Full in the hold, fading through the ramps; the whole cutscene without a time selection. Again to smooth more."));
 		popup->add_item(TTRC("Thin Keys"), TIME_THIN);
 		popup->set_item_tooltip(-1, TTRC("Removes the keys the keys around them give anyway."));
 		popup->add_separator(TTRC("Falloff"));
@@ -2341,11 +3010,17 @@ MotionWorkspace::MotionWorkspace() {
 		popup->add_radio_check_item(TTRC("Smooth"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_SMOOTH);
 		popup->add_radio_check_item(TTRC("Ease In"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_EASE_IN);
 		popup->add_radio_check_item(TTRC("Ease Out"), TIME_MENU_SHAPE + MotionTimeSelection::SHAPE_EASE_OUT);
-		popup->add_separator();
+		popup->add_separator(TTRC("Make one"));
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/hold_start"), TIME_MENU_HOLD_IN);
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/hold_end"), TIME_MENU_HOLD_OUT);
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/ramp_start"), TIME_MENU_RAMP_IN);
+		popup->add_shortcut(ED_GET_SHORTCUT("motion_editor/ramp_end"), TIME_MENU_RAMP_OUT);
 		popup->add_item(TTRC("Select All Time"), TIME_MENU_SELECT_ALL);
 		popup->add_item(TTRC("Clear Time Selection"), TIME_MENU_CLEAR);
 		popup->connect(SceneStringName(id_pressed), callable_mp(this, &MotionWorkspace::_time_menu_pressed));
 	}
+	// The tab's own key handling runs these (it knows when to leave a key alone).
+	time_menu->set_disable_shortcuts(true);
 	timeline_bar->add_child(time_menu);
 	timeline_bar->move_child(time_menu, show_all_button->get_index());
 	graph_button = make_flat_button(TTRC("Graph: the shown tracks' numbers as curves, to shape how they move between keys. Ctrl+Tab in the curves, or the button, goes back to the keys."));

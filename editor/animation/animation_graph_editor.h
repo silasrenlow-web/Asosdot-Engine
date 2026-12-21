@@ -68,6 +68,8 @@ class AsosdotGraphEditor : public VBoxContainer {
 	GDCLASS(AsosdotGraphEditor, VBoxContainer);
 
 public:
+	// A move, scale or box select waiting on the mouse: the keys are its.
+	bool is_modal() const { return mode == MODE_GRAB || mode == MODE_SCALE || box_pending; }
 	enum MenuOption {
 		// View.
 		VIEW_FRAME_ALL,

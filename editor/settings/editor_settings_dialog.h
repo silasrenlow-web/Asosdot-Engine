@@ -130,6 +130,8 @@ protected:
 
 public:
 	void popup_edit_settings();
+	// Asosdot: the Shortcuts tab, searched for p_search (a shortcut path's start, say).
+	void popup_shortcut_settings(const String &p_search);
 	static void update_navigation_preset();
 	void set_current_section(const String &p_section);
 	void set_advanced_mode_enabled(bool p_enabled);

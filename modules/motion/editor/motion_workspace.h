@@ -49,6 +49,35 @@ public:
 		FILE_SETTINGS,
 		FILE_BAKE,
 		FILE_GUIDE,
+		FILE_SHORTCUTS,
+	};
+
+	// The tab's keys, rebindable in Editor Settings > Shortcuts, under "motion_editor/".
+	enum TabShortcut {
+		SHORTCUT_PLAY_PAUSE,
+		SHORTCUT_PLAY_FROM_START,
+		SHORTCUT_GO_TO_START,
+		SHORTCUT_GO_TO_END,
+		SHORTCUT_PREVIOUS_FRAME,
+		SHORTCUT_NEXT_FRAME,
+		SHORTCUT_PREVIOUS_KEY,
+		SHORTCUT_NEXT_KEY,
+		SHORTCUT_KEY,
+		SHORTCUT_AUTO_KEY,
+		SHORTCUT_HOLD_START,
+		SHORTCUT_HOLD_END,
+		SHORTCUT_RAMP_START,
+		SHORTCUT_RAMP_END,
+		SHORTCUT_CLEAR_TIME_SELECTION,
+		SHORTCUT_SMOOTH,
+		SHORTCUT_SHOT_VIEW,
+		SHORTCUT_PILOT,
+		SHORTCUT_MONITOR,
+		SHORTCUT_GRAPH,
+		SHORTCUT_SHOW_ALL,
+		SHORTCUT_MOTION_PATH,
+		SHORTCUT_ONION_SKIN,
+		SHORTCUT_MAX,
 	};
 
 	enum AddMenu {
@@ -72,6 +101,10 @@ public:
 	enum TimeMenu {
 		TIME_MENU_SELECT_ALL = 10,
 		TIME_MENU_CLEAR,
+		TIME_MENU_HOLD_IN,
+		TIME_MENU_HOLD_OUT,
+		TIME_MENU_RAMP_IN,
+		TIME_MENU_RAMP_OUT,
 		TIME_MENU_SHAPE = 20, // + MotionTimeSelection::Shape.
 	};
 
@@ -90,6 +123,32 @@ private:
 	ObjectID preview_id;
 	bool shot_view = false;
 	bool shot_view_was_on = false;
+
+	// What the preview last put on the scene's nodes and bones (after a seek or a rebuild). A node or
+	// bone that differs from it was moved by hand and isn't keyed yet: such a change stays through a
+	// rebuild (a key of something else, an undo, the motion path's sampling) and is what Auto Key
+	// keys. Going to another time drops it, as in Blender.
+	struct LivePose {
+		ObjectID node;
+		int bone = -1;
+		Transform3D transform; // A node's.
+		Vector3 position; // A bone's pose.
+		Quaternion rotation;
+		Vector3 scale;
+	};
+	LocalVector<LivePose> applied;
+	bool applied_valid = false;
+	uint64_t live_targets_version = UINT64_MAX;
+	LocalVector<ObjectID> live_nodes;
+	LocalVector<ObjectID> live_skeletons;
+	LocalVector<LivePose> sampling_changes;
+	int sampling_depth = 0;
+	bool auto_key = true;
+	bool auto_key_queued = false;
+	Button *auto_key_button = nullptr;
+
+	// Keys taken by a shortcut, so their release goes nowhere else (the 3D view maximizes on Space's).
+	HashSet<Key> taken_keys;
 
 	// The cutscene before the edit being made, for its undo step.
 	Ref<MotionAnimation> edit_before;
@@ -205,14 +264,31 @@ private:
 
 	// Keys.
 	int _element_for_node(Node *p_node, bool p_add, NodePath *r_sub_path);
-	int _add_element_for(Node *p_node);
+	int _add_element_for(Node *p_node, const LocalVector<Node *> &p_binding = LocalVector<Node *>());
+	bool _has_own_skeleton(Node *p_node, const LocalVector<Node *> &p_binding) const;
 	NodePath _make_path(const StringName &p_element, const NodePath &p_sub, const Vector<StringName> &p_subnames) const;
 	void _key_bones(Skeleton3D *p_skeleton, const Vector<int> &p_bones, bool p_position, bool p_rotation, bool p_scale, bool p_existing_only);
 	void _key_pressed();
+	void _update_live_targets();
+	void _capture_live(LocalVector<LivePose> &r_poses);
+	void _remember_applied(bool p_add_only = false);
+	void _unkeyed_changes(LocalVector<LivePose> &r_changes);
+	void _put_back(const LocalVector<LivePose> &p_changes);
+	void _rebuild_preview(MotionPlayer *p_preview);
+	void _after_commit();
+	void _key_live_changes(const LocalVector<LivePose> &p_changes);
+	void _element_tree_empty_clicked(const Vector2 &p_position, MouseButton p_button);
 	int _add_owned(MotionAnimation::ElementKind p_kind, const String &p_name, const Ref<PackedScene> &p_scene);
 	Transform3D _view_transform(float p_ahead) const;
 	int _ensure_track(const NodePath &p_path, Animation::TrackType p_type, const Variant &p_value);
 	void _insert_key(const NodePath &p_path, Animation::TrackType p_type, const Variant &p_value);
+
+	// Shortcuts.
+	static String _shortcut_path(TabShortcut p_shortcut);
+	static void _register_shortcuts();
+	bool _can_use_shortcut(const Ref<InputEventKey> &p_key) const;
+	void _run_shortcut(TabShortcut p_shortcut);
+	void _jump_to_key(bool p_next);
 
 	// Playback and view.
 	void _play_pressed();
@@ -245,6 +321,8 @@ protected:
 	static void _bind_methods();
 
 public:
+	virtual void input(const Ref<InputEvent> &p_event) override;
+
 	// AnimationKeyingTarget: the Inspector's key buttons, the 3D editor's Insert Key and bone keys.
 	virtual void keying_insert_property(Object *p_object, const String &p_property, const Variant &p_value) override;
 	virtual void keying_insert_transform(Node3D *p_node, const Transform3D &p_transform) override;
@@ -300,6 +378,16 @@ public:
 	void bind_nodes(const Array &p_nodes);
 	void popup_event_menu(const Point2 &p_screen_position);
 
+	// Auto Key: whatever is moved or posed by hand is keyed at the playhead when the move ends.
+	void set_auto_key(bool p_auto_key);
+	bool is_auto_key() const { return auto_key; }
+	// What was moved by hand and isn't keyed: "node" or "node:bone" paths from the scene root.
+	PackedStringArray get_unkeyed_changes();
+	// Around sampling the cutscene at other times (the motion path, the onion skin): the scene is
+	// left as it was, changes not keyed yet included.
+	void begin_sampling();
+	void end_sampling();
+
 	void set_active(bool p_active);
 	bool is_active() const { return active; }
 	HBoxContainer *get_toolbar() const { return toolbar; }
@@ -331,6 +419,9 @@ public:
 	void set_time_selection_value(const MotionTimeSelection &p_selection);
 	void set_time_selection(double p_ramp_in, double p_hold_in, double p_hold_out, double p_ramp_out);
 	void clear_time_selection();
+	// Puts one of the four handles (MotionTimeSelection::Handle) at the playhead; without a
+	// selection, makes one there: a hold at the playhead with half-second ramps.
+	void time_selection_edge_at_playhead(int p_handle);
 	PackedFloat64Array get_time_selection_times() const;
 	void set_time_selection_shape(int p_shape);
 	int get_time_selection_shape() const { return time_selection.shape; }

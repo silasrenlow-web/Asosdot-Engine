@@ -2077,6 +2077,10 @@ void EditorNode::_menu_confirm_current() {
 	_menu_option_confirm(current_menu_option, true);
 }
 
+void EditorNode::show_shortcut_settings(const String &p_search) {
+	editor_settings_dialog->popup_shortcut_settings(p_search);
+}
+
 void EditorNode::trigger_menu_option(int p_option, bool p_confirmed) {
 	_menu_option_confirm(p_option, p_confirmed);
 }

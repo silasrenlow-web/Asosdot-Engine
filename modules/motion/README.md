@@ -14,7 +14,34 @@ Open the level, then the **Motion** tab at the top of the editor. The tab takes 
 - **The timeline** under the viewer: fixed lanes for shots, sounds, subtitles and events, then the tracks of the selected elements (or of all with **Show All**). Each lane's **+** adds at the playhead. Drag a clip's middle or ends, drag keys, Ctrl+wheel to zoom, middle-drag to pan, Delete to remove. Drop audio files on it for sounds.
 - **The Inspector** edits whatever is picked: the cutscene's settings, a clip, a key, an element.
 
-To key, move or pose something at the playhead and press **Key** (or a key button in the Inspector, or bone keys in the skeleton editor). Keys go into the cutscene, not the scene's AnimationPlayer. With no time selection, a key is a plain key.
+## Keyboard shortcuts
+
+| Key | Does |
+| --- | --- |
+| Space | Play / pause |
+| Shift+Space | Play from the start |
+| Home / End | Go to the start / the end |
+| Left / Right | A frame back / on (hold to keep stepping) |
+| Down / Up | The key before / after (of the tracks the timeline shows, and shot starts) |
+| K | Key the selection (the shot camera while piloting) |
+| Shift+K | Auto Key on / off |
+| [ / ] | The time selection's hold starts / ends at the playhead (makes one if there is none) |
+| Shift+[ / Shift+] | The ramp starts / ends at the playhead |
+| Alt+[ | Clear the time selection |
+| Alt+S | Smooth (in the time selection, or the whole cutscene) |
+| C | Shot View |
+| Shift+C | Pilot |
+| Ctrl+Tab | Graph view |
+
+Monitor, Show All, Motion Path and Onion Skin have none at first. Every one can be rebound or given one in **Editor Settings > Shortcuts > Motion Editor**, which **Cutscene > Keyboard Shortcuts** opens. A rebound key works at once and shows in the button's tooltip.
+
+They work wherever the mouse is in the tab, except where something else needs the key: typing in a text box, flying through the view (WASD), the middle of a move or a drag, the Graph Editor's own keys while it has the focus (its Up/Down and Ctrl+Tab), and the arrows in a list of another panel.
+
+To key, move or pose something at the playhead. With **Auto Key** on (the key button with the dot, next to **Key**; on at first, Shift+K) every move, turn or bone pose is keyed at the playhead as soon as you let go, as one undo step with the move. With it off, press **Key** (or a key button in the Inspector, or bone keys in the skeleton editor). A change not keyed yet stays while you select, pose and key other things, the motion path is drawn or the cutscene changes, and goes when you go to another time. Keys go into the cutscene, not the scene's AnimationPlayer. With no time selection, a key is a plain key.
+
+A node with a Skeleton3D of its own binds as an actor. A skeleton inside another element is that element's: a helicopter carrying a character binds as a node and the character as the actor, whichever is bound first.
+
+**The element list** marks the element the selection is in: the nearest one, so a character riding in a helicopter marks the character, not the helicopter. Clicking empty space in the list, or clicking off in the viewer, selects nothing.
 
 The preview never changes the level. A moved element goes back where it was at each change, and the keys say where it goes. Saving the scene saves it as the level has it, and leaving the tab puts everything back. Each change in the tab is one undo step. Saving the scene also saves the cutscene if it has a file.
 
@@ -28,13 +55,13 @@ Bind a node with a Skeleton3D in it (an actor) and select it: the **Controls** l
 - **IK/FK**: an IK control's checkbox switches its chain at the playhead. Turned off, the chain keeps the pose the solver gave it, as keys of its own. Turned on, the control moves to where the hand-posed chain ends. The solver's influence is keyed both ways, so nothing jumps.
 - **Blend shapes** of the actor's meshes are sliders at the end of the list. Dragging one keys it at the playhead, and one drag is one undo step.
 
-**Motion Path** (on the toolbar) draws where the selected controls and nodes go over the whole cutscene: a dot each frame, a bigger dot on each key, a ring at the playhead. It follows edits at once, so a key moved in the timeline moves the path. **Onion Skin** draws the posed character three times before the playhead (orange) and after it (green), four frames apart. Both show in the work view, not in Shot View.
+**Motion Path** (on the toolbar) draws where the selected controls and nodes go over the whole cutscene: a dot each frame (at most 150, so a long cutscene gets one every few frames), a bigger dot on each key, a ring at the playhead. It follows edits, so a key moved in the timeline moves the path. It is worked out a few points each frame, so it never stalls the editor, and waits for a drag to end. **Onion Skin** draws the posed character three times before the playhead (orange) and after it (green), four frames apart. Both show in the work view, not in Shot View.
 
 Any SkeletonModifier3D can say what it drives: override `_get_rig_links()` in a script modifier (see the class reference). TwoBoneIK3D, ChainIK3D, the iterate IK solvers, LookAtModifier3D, the bone constraints, BlenderConstraint3D, ModifierBoneTarget3D, AnchoredPoseModifier3D and SkeletonIK3D already do. `Skeleton3D.get_modified_bone_global_poses()` gives the solved pose at once, which is what the path and the onion skin use.
 
-## Change the motion, not one frame
+## Change the motion, not one frame (falloff)
 
-A **time selection** makes a key change the motion around the playhead instead of one frame. Shift+drag on the ruler to make one (Shift+click clears it). It has four handles: the two filled triangles are the **hold**, where an edit counts fully, and the two hollow ones are where its **ramps** end, the edit fading to nothing between them. Dragging a hold handle takes its ramp along. The curve on the ruler shows how much an edit counts at each time. **Time Selection > Falloff** picks the ramp's shape (Linear, Smooth, Ease In, Ease Out).
+A **time selection** makes a key change the motion around the playhead instead of one frame: Source Filmmaker's falloff. Shift+drag on the ruler to make one (Shift+click clears it), or build it at the playhead: **[** starts the hold there and **]** ends it (the first one makes a selection held at the playhead with half-second ramps), **Shift+[** and **Shift+]** put the ramp's ends there, **Alt+[** clears it. The same are in the **Time Selection** menu. It has four handles: the two filled triangles are the **hold**, where an edit counts fully, and the two hollow ones are where its **ramps** end, the edit fading to nothing between them. Dragging a hold handle takes its ramp along. The curve on the ruler shows how much an edit counts at each time. **Time Selection > Falloff** picks the ramp's shape (Linear, Smooth, Ease In, Ease Out).
 
 With a time selection around the playhead, pose a control and key it as usual. The change you made at the playhead (the new pose minus the old one) goes to every key in the hold and fades through the ramps. Positions add, rotations turn by the same turn, scales multiply. The motion before and after the selection stays as it was. Keys are put at the four handles and every frame of the ramps so the fade keeps its shape, and the ramp keys the fade doesn't need are thinned again. A first key on something not keyed yet keeps where the level has it outside the selection. One edit is one undo step. A key outside a time selection, or with none, is a plain key.
 
@@ -42,7 +69,7 @@ The **Time Selection** menu also works on the tracks the timeline shows (the sel
 
 - **Hold the Pose** keeps the pose at the playhead across the hold, faded through the ramps.
 - **Blend to Rest** takes bones back to their rest pose and nodes back to where the level has them.
-- **Smooth Keys** moves each key halfway toward the middle of its neighbors (the first and the last key stay).
+- **Smooth** (Alt+S) softens the motion: the curve is blurred over about a fifth of a second either way, so sudden starts, stops and turns round off and jitter goes. It counts fully in the hold and fades through the ramps, so the motion outside stays; without a time selection it smooths the whole cutscene, the first and last frame staying. Again smooths more. It keys every frame it changed, then thins the keys the curve doesn't need.
 - **Thin Keys** removes the keys the keys around them give anyway (within 1 mm, 0.1 degree or 0.001).
 
 ## Shape the curves
@@ -148,8 +175,12 @@ An export converts it to binary, as it does `.tres` files, when **Convert Text R
 
 `misc/scripts/test_motion_rig.py --engine bin/asosdot.windows.editor.x86_64.exe` makes a small rigged arm (a TwoBoneIK3D aimed at a ModifierBoneTarget3D, with a pole) and checks what the modifiers say about the rig. It checks that the solved pose is read without changing anything and that the skeleton keeps updating after. Then, in the tab, it checks the controls found, the motion path (a point each frame, from key to key, the playhead put back), the timeline showing the selected control's tracks, the onion skin's ghosts, and the switch to FK (influence and arm keyed, one undo step).
 
-`misc/scripts/test_motion_falloff.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the time selection: the four falloff shapes against fixed numbers, a raise made inside a selection (full in the hold, half mid-ramp, nothing outside, the ramp keys thinned, one undo step, undo and redo), a first key on an unkeyed node staying local, and Hold, Rest, Smooth and Thin on the values they leave.
+`misc/scripts/test_motion_falloff.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the time selection: the four falloff shapes against fixed numbers, a raise made inside a selection (full in the hold, half mid-ramp, nothing outside, the ramp keys thinned, one undo step, undo and redo), a first key on an unkeyed node staying local, and Hold, Rest, Smooth and Thin on the values they leave (Smooth rounding a spike off, more each time, and in a selection only the corner inside it).
 
 `misc/scripts/test_motion_graph.py --engine bin/asosdot.windows.editor.x86_64.exe` checks the Graph view: the timeline shrinking to its ruler, only the selected element's curves (all with Show All), a click on the ruler above a key landing on that key's time, a key dragged up changing that number only while the viewer follows, one undo step that the curves follow after the undo puts in another Animation, redo, and Ctrl+Tab back to the key rows. `misc/scripts/test_graph_editor.py` covers the same Graph Editor in the Animation panel.
+
+`misc/scripts/test_motion_keys.py --engine bin/asosdot.windows.editor.x86_64.exe` presses the keys for real: Space plays and pauses, Shift+Space, Home, End, a frame each way, the next and previous key, K keying, C and Shift+C, a text box keeping its keys, a key rebound at once (the old one freed, the tooltip following), and the menu entry opening the Shortcuts tab.
+
+`misc/scripts/test_motion_posing.py --engine bin/asosdot.windows.editor.x86_64.exe` checks posing with a character riding in a helicopter: the element list marking the nearest element and deselecting on an empty click or a cleared selection; with Auto Key off, a turned bone kept while the path is drawn and another bone keyed, and dropped on a seek; with Auto Key on, a bone and a node keyed at the playhead when moved, kept through seeks, the rider following, and one undo taking the key away without keying it again; the path filling in to a point each frame; and Shift+K, [, ], Shift+[, Alt+[ and Alt+S.
 
 `misc/scripts/test_motion_shots.py --engine bin/asosdot.windows.editor.x86_64.exe` checks Pilot (the view going to the shot's camera, navigating moving the camera, Key keying it, a seek taking camera and view to the key, the view given back, Shot View turning it off, a cut to the cutscene's own camera), the Monitor showing and hiding, Bake (a new AnimationPlayer, the level's paths, camera cuts, on/off keys, an audio track, what was left out, one undo step, paths from a player under a node, a second bake replacing the first), a save as binary, and an exported pack that a game loads the .maa from.

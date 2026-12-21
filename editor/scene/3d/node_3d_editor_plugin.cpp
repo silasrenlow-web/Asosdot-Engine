@@ -4947,6 +4947,10 @@ void Node3DEditorViewport::set_view_camera_transform(const Transform3D &p_transf
 	_cursor_interpolated();
 }
 
+bool Node3DEditorViewport::is_navigating_or_transforming() const {
+	return _edit.mode != TRANSFORM_NONE || view_3d_controller->is_freelook_enabled();
+}
+
 void Node3DEditorViewport::_update_centered_labels() {
 	if (cinema_label->is_visible()) {
 		cinema_label->reset_size();

@@ -541,6 +541,8 @@ public:
 	// of), with the field of view p_fov when it's above 0. The Motion tab pilots a shot camera so.
 	void set_view_camera_transform(const Transform3D &p_transform, real_t p_fov = 0.0);
 	bool is_cinematic_preview() const { return previewing_cinema; }
+	// Asosdot: flying in freelook (WASD) or in the middle of a move, turn or scale: the keys are its.
+	bool is_navigating_or_transforming() const;
 	void set_state(const Dictionary &p_state);
 	Dictionary get_state() const;
 	void reset();

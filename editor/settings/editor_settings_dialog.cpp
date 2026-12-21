@@ -242,6 +242,13 @@ void EditorSettingsDialog::popup_edit_settings() {
 	_focus_current_search_box();
 }
 
+void EditorSettingsDialog::popup_shortcut_settings(const String &p_search) {
+	popup_edit_settings();
+	tabs->set_current_tab(tabs->get_tab_idx_from_control(tab_shortcuts));
+	shortcut_search_bar->get_name_search_box()->set_text(p_search);
+	_update_shortcuts();
+}
+
 void EditorSettingsDialog::set_advanced_mode_enabled(bool p_enabled) {
 	advanced_switch->set_pressed(p_enabled);
 }
