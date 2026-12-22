@@ -12,7 +12,9 @@ along with the helicopter, and one undo takes the key away without keying it aga
 path fills in over a few frames to a point each frame. Shift+K toggles Auto Key, [ and ] make a
 time selection at the playhead, Alt+[ clears it, Alt+S smooths and Alt+H stops. A box dragged on empty timeline
 space selects the keys in it and a click there selects none. Going to another element clears the
-time selection; adding one, clicking off or coming back keeps it."""
+time selection; adding one, clicking off or coming back keeps it. The Inspector's key button keys a
+property of a node inside an element (a SpinningMotion3D's active), the preview follows it and the
+level gets it back on leaving the tab."""
 
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ LEVEL = """[gd_scene format=3]
 [node name="Level" type="Node3D"]
 
 [node name="Heli" type="Node3D" parent="."]
+
+[node name="Blade" type="SpinningMotion3D" parent="Heli"]
 
 [node name="Tim" type="Node3D" parent="Heli"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0)
@@ -423,8 +427,29 @@ func _run() -> void:
 	check("coming back to the same element keeps it", not ws.get_time_selection_times().is_empty(), ws.get_time_selection_times())
 	ws.clear_time_selection()
 
+	# A property keyed with the Inspector's key button: the blades on at the start, off at 1 s.
+	var blade: Node = heli.get_node("Blade")
+	selection.clear()
+	selection.add_node(blade)
+	EditorInterface.edit_node(blade)
+	await frames(2)
+	await at(0.0)
+	EditorInterface.get_inspector().property_keyed.emit("active", true, false)
+	await at(1.0)
+	blade.active = false
+	EditorInterface.get_inspector().property_keyed.emit("active", false, false)
+	await frames(2)
+	animation = motion.get_animation()
+	var active_track := track_of("Heli/Blade:active", Animation.TYPE_VALUE)
+	check("the Inspector's key button keys a property of a node inside an element", active_track >= 0 and animation.track_get_key_count(active_track) == 2, [active_track, animation.track_get_key_count(active_track) if active_track >= 0 else -1])
+	await at(0.5)
+	var on_before: bool = blade.active
+	await at(1.5)
+	var off_after: bool = blade.active
+	check("the blades are on before the key and off after it", on_before and not off_after, [on_before, off_after])
 	EditorInterface.set_main_screen_editor("3D")
 	await frames(3)
+	check("leaving the tab gives the level its blades back on", blade.active, blade.active)
 	_finish()
 
 
