@@ -36,11 +36,14 @@ private:
 	int track = -1;
 	double key_time = 0.0;
 	StringName switch_element;
+	// What the Inspector was last told the fields are.
+	uint32_t listed_hash = 0;
 
 	Ref<MotionAnimation> _get_motion() const;
 	int _find_key() const;
 	int _find_switch_key(int *r_lane) const;
 	void _element_names(String &r_all, String &r_cameras) const;
+	void _update_list(bool p_force);
 
 protected:
 	bool _set(const StringName &p_name, const Variant &p_value);

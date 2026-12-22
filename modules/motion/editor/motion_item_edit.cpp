@@ -59,33 +59,33 @@ void MotionItemEdit::_element_names(String &r_all, String &r_cameras) const {
 
 void MotionItemEdit::edit_none() {
 	mode = MODE_NONE;
-	notify_property_list_changed();
+	_update_list(true);
 }
 
 void MotionItemEdit::edit_settings() {
 	mode = MODE_SETTINGS;
-	notify_property_list_changed();
+	_update_list(true);
 }
 
 void MotionItemEdit::edit_item(MotionAnimation::ListType p_list, int p_index) {
 	mode = MODE_ITEM;
 	list = p_list;
 	index = p_index;
-	notify_property_list_changed();
+	_update_list(true);
 }
 
 void MotionItemEdit::edit_key(int p_track, double p_time) {
 	mode = MODE_KEY;
 	track = p_track;
 	key_time = p_time;
-	notify_property_list_changed();
+	_update_list(true);
 }
 
 void MotionItemEdit::edit_switch_key(const StringName &p_element, double p_time) {
 	mode = MODE_SWITCH_KEY;
 	switch_element = p_element;
 	key_time = p_time;
-	notify_property_list_changed();
+	_update_list(true);
 }
 
 bool MotionItemEdit::refresh() {
@@ -113,8 +113,27 @@ bool MotionItemEdit::refresh() {
 	if (!valid) {
 		mode = MODE_NONE;
 	}
-	notify_property_list_changed();
+	// Only when the fields themselves change: rebuilding the Inspector after every typed letter put the
+	// caret back at the start of the box, so text came out backwards. Values show by themselves.
+	_update_list(false);
 	return valid;
+}
+
+void MotionItemEdit::_update_list(bool p_force) {
+	List<PropertyInfo> properties;
+	_get_property_list(&properties);
+	uint32_t hash = hash_murmur3_one_32(uint32_t(mode));
+	for (const PropertyInfo &info : properties) {
+		hash = hash_murmur3_one_32(info.name.hash(), hash);
+		hash = hash_murmur3_one_32(uint32_t(info.type), hash);
+		hash = hash_murmur3_one_32(uint32_t(info.hint), hash);
+		hash = hash_murmur3_one_32(info.hint_string.hash(), hash);
+		hash = hash_murmur3_one_32(info.usage, hash);
+	}
+	if (p_force || hash != listed_hash) {
+		listed_hash = hash;
+		notify_property_list_changed();
+	}
 }
 
 void MotionItemEdit::_get_property_list(List<PropertyInfo> *p_list) const {
@@ -161,8 +180,11 @@ void MotionItemEdit::_get_property_list(List<PropertyInfo> *p_list) const {
 						continue;
 					}
 					if (name == "parent") {
+						// Not itself: its own name changes as it is typed, and the list mustn't.
+						PackedStringArray others = all_elements.split(",", false);
+						others.erase(String(motion->get_item_field(list, index, "name")));
 						info.hint = PROPERTY_HINT_ENUM_SUGGESTION;
-						info.hint_string = all_elements;
+						info.hint_string = String(",").join(others);
 					}
 				}
 				if ((list == MotionAnimation::LIST_SHOTS && name == "camera")) {

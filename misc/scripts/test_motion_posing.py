@@ -113,6 +113,26 @@ func at(p_time: float) -> void:
 
 
 # A move the way the gizmo makes it: one undoable action.
+func inspector_box(p_property: String) -> Control:
+	var found: Array[Node] = EditorInterface.get_inspector().find_children("*", "EditorProperty", true, false)
+	for property: EditorProperty in found:
+		if property.get_edited_property() == StringName(p_property):
+			var boxes := property.find_children("*", "LineEdit", true, false) + property.find_children("*", "TextEdit", true, false)
+			return boxes[0] if not boxes.is_empty() else null
+	return null
+
+
+func type_text(p_text: String) -> void:
+	for letter in p_text:
+		var event := InputEventKey.new()
+		event.unicode = letter.unicode_at(0)
+		event.keycode = OS.find_keycode_from_string(letter.to_upper())
+		event.shift_pressed = letter != letter.to_lower()
+		event.pressed = true
+		get_viewport().push_input(event)
+		await frames(3)
+
+
 func act(p_object: Object, p_method: String, p_args: Array, p_undo_args: Array) -> void:
 	var ur := EditorInterface.get_editor_undo_redo()
 	ur.create_action("Move")
@@ -280,6 +300,24 @@ func _run() -> void:
 	var paused_frame: float = ws.get_playhead() * motion.fps
 	await frames(3)
 	check("pausing stops on a frame", paused_frame > 0.0 and is_equal_approx(paused_frame, round(paused_frame)) and is_equal_approx(ws.get_playhead() * motion.fps, paused_frame), paused_frame)
+
+	# Typing in the Inspector's boxes: each letter is saved, and the box must not be rebuilt for it
+	# (the caret went back to the start, so text came out backwards).
+	ws.add_subtitle_at_playhead()
+	await frames(4)
+	var speaker_box := inspector_box("speaker") as LineEdit
+	speaker_box.grab_focus()
+	speaker_box.select_all()
+	await type_text("Tim")
+	check("typing in a one-line box keeps the letters in order", speaker_box.text == "Tim", speaker_box.text)
+	var text_box := inspector_box("text") as TextEdit
+	text_box.grab_focus()
+	text_box.select_all()
+	await type_text("Hello")
+	check("typing in a text box keeps the letters in order", text_box.text == "Hello", text_box.text)
+	var line := motion.get_item_count(MotionAnimation.LIST_SUBTITLES) - 1
+	check("... and the subtitle has them", motion.get_item_field(MotionAnimation.LIST_SUBTITLES, line, "speaker") == "Tim" and motion.get_item_field(MotionAnimation.LIST_SUBTITLES, line, "text") == "Hello", [motion.get_item_field(MotionAnimation.LIST_SUBTITLES, line, "speaker"), motion.get_item_field(MotionAnimation.LIST_SUBTITLES, line, "text")])
+	get_viewport().gui_release_focus()
 
 	# Keys.
 	get_viewport().gui_release_focus()
