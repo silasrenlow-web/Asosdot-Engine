@@ -75,10 +75,12 @@ void MeshInstance3DEditor::edit(MeshInstance3D *p_mesh) {
 // apply its shapes or go back to being a plain MeshInstance3D. The class lives in the CSG
 // module, so it is reached by name.
 static const char *EDITABLE_MESH_CLASS = "EditableMeshInstance3D";
+// ADDestruct, in the module of that name.
+static const char *FRACTURE_CLASS = "Fracture3D";
 
 void MeshInstance3DEditor::_update_editable_items() {
 	PopupMenu *popup = options->get_popup();
-	for (int id : { MENU_OPTION_MAKE_EDITABLE, MENU_OPTION_APPLY_EDITS, MENU_OPTION_CONVERT_TO_MESH_INSTANCE, MENU_OPTION_MAKE_QUICK_MESH_BRUSH, MENU_OPTION_CONVERT_BRUSH_TO_MESH_INSTANCE, MENU_OPTION_MESH_PAINT }) {
+	for (int id : { MENU_OPTION_MAKE_EDITABLE, MENU_OPTION_MAKE_FRACTURE, MENU_OPTION_APPLY_EDITS, MENU_OPTION_CONVERT_TO_MESH_INSTANCE, MENU_OPTION_MAKE_QUICK_MESH_BRUSH, MENU_OPTION_CONVERT_BRUSH_TO_MESH_INSTANCE, MENU_OPTION_MESH_PAINT }) {
 		const int index = popup->get_item_index(id);
 		if (index >= 0) {
 			popup->remove_item(index);
@@ -111,6 +113,10 @@ void MeshInstance3DEditor::_update_editable_items() {
 	if (ClassDB::class_exists(EDITABLE_MESH_CLASS)) {
 		popup->add_item(TTR("Make Editable (CSG Shapes)"), MENU_OPTION_MAKE_EDITABLE);
 		popup->set_item_tooltip(popup->get_item_count() - 1, TTR("Turns this node into an EditableMeshInstance3D: CSG shapes added as children then cut into the mesh, add to it or intersect it, while it stays a MeshInstance3D with its materials and settings."));
+	}
+	if (ClassDB::class_exists(FRACTURE_CLASS)) {
+		popup->add_item(TTR("Make Breakable (Fracture)"), MENU_OPTION_MAKE_FRACTURE);
+		popup->set_item_tooltip(popup->get_item_count() - 1, TTR("Turns this node into a Fracture3D: the mesh is cut into pieces now, and in the game it breaks into them when it is hit or when a script says so. The node has its own collision."));
 	}
 }
 
@@ -148,6 +154,26 @@ void MeshInstance3DEditor::_make_editable() {
 	SceneTreeDock::get_singleton()->replace_node(node, editable);
 	EditorNode::get_singleton()->get_editor_selection()->clear();
 	EditorNode::get_singleton()->get_editor_selection()->add_node(editable);
+}
+
+void MeshInstance3DEditor::_make_fracture() {
+	Node *fracture = Object::cast_to<Node>((Object *)ClassDB::instantiate(FRACTURE_CLASS));
+	ERR_FAIL_NULL(fracture);
+	fracture->set_name(node->get_name());
+	fracture->set("mesh", node->get_mesh());
+	fracture->set("render_layers", node->get_layer_mask());
+	for (int i = 0; i < node->get_surface_override_material_count(); i++) {
+		fracture->set(vformat("surface_material_override/%d", i), node->get_surface_override_material(i));
+	}
+	if (node->get_material_override().is_valid()) {
+		for (int i = 0; i < node->get_surface_override_material_count(); i++) {
+			fracture->set(vformat("surface_material_override/%d", i), node->get_material_override());
+		}
+	}
+	SceneTreeDock::get_singleton()->replace_node(node, fracture);
+	EditorNode::get_singleton()->get_editor_selection()->clear();
+	EditorNode::get_singleton()->get_editor_selection()->add_node(fracture);
+	fracture->call("fracture");
 }
 
 void MeshInstance3DEditor::_apply_edits() {
@@ -560,6 +586,10 @@ void MeshInstance3DEditor::_menu_option(int p_option) {
 	switch (p_option) {
 		case MENU_OPTION_MAKE_EDITABLE: {
 			_make_editable();
+			return;
+		}
+		case MENU_OPTION_MAKE_FRACTURE: {
+			_make_fracture();
 			return;
 		}
 		case MENU_OPTION_APPLY_EDITS: {

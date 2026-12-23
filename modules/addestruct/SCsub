@@ -1,0 +1,15 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_addestruct = env_modules.Clone()
+
+# Same settings as the CSG module, which compiles the library.
+env_addestruct.Append(CPPDEFINES=[("MANIFOLD_PAR", -1)])
+env_addestruct.Prepend(CPPPATH=["#thirdparty/manifold/include"])
+
+env_addestruct.add_source_files(env.modules_sources, "*.cpp")
+if env.editor_build:
+    env_addestruct.add_source_files(env.modules_sources, "editor/*.cpp")

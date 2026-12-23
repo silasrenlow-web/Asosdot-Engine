@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FractureData3D" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The pieces a [Fracture3D] breaks into.
+	</brief_description>
+	<description>
+		Made by the [b]Fracture[/b] button of a [Fracture3D] or by [method Fracture3D.fracture], and saved compressed with the scene. Copies of a node share it. It can be saved to its own file to keep a scene small.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_piece_center" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="piece" type="int" />
+			<description>
+				Returns the center of mass of a piece, in the space of the mesh.
+			</description>
+		</method>
+		<method name="get_piece_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many pieces there are.
+			</description>
+		</method>
+		<method name="get_piece_volume" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="piece" type="int" />
+			<description>
+				Returns the volume of a piece, in the units of the mesh.
+			</description>
+		</method>
+		<method name="get_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many triangles all pieces have together.
+			</description>
+		</method>
+	</methods>
+</class>

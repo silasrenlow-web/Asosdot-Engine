@@ -53,6 +53,7 @@ class MeshInstance3DEditor : public Control {
 		MENU_OPTION_DEBUG_UV2,
 		// Asosdot: shape a mesh with CSG shapes (EditableMeshInstance3D, in the CSG module).
 		MENU_OPTION_MAKE_EDITABLE,
+		MENU_OPTION_MAKE_FRACTURE,
 		MENU_OPTION_APPLY_EDITS,
 		MENU_OPTION_CONVERT_TO_MESH_INSTANCE,
 		// Asosdot: bend a mesh with brush points (QuickMeshBrush3D).
@@ -126,6 +127,7 @@ protected:
 	void _node_removed(Node *p_node);
 	void _update_editable_items();
 	void _make_editable();
+	void _make_fracture();
 	void _apply_edits();
 	void _convert_to_mesh_instance();
 	void _make_quick_mesh_brush();

@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Fracture3D" inherits="StaticBody3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A mesh that breaks into pieces when it is hit. Part of ADDestruct.
+	</brief_description>
+	<description>
+		Cuts [member mesh] into pieces and lets them come apart, with no animation made in another program. Give it a mesh, press [b]Fracture[/b] in the Inspector, and move [member preview_spread] to see the pieces. An existing [MeshInstance3D] can be turned into one with [b]Make Breakable (Fracture)[/b] in its [b]Mesh[/b] menu.
+		The node is a static body that shows the whole mesh, so walls, windows and tanks need no other collision. If it has [CollisionShape3D] children, those are used as long as it is whole, which can be lighter for detailed meshes. They, and the shapes of [StaticBody3D] children, are switched off when it breaks, and the pieces collide by themselves. Each hit adds to the damage of the pieces within [member break_radius], and pieces with more damage than [member strength] come off. Whatever is then no longer connected to a side in [member anchors] falls. Things thrown at it break it by themselves (see [member break_on_impact]); guns, explosions and scripts call [method break_at], [method explode] or [method shatter].
+		[codeblock]
+		# A gun. The collider can also be one of the loose pieces: they answer as this node.
+		var collider = ray.get_collider()
+		if collider is Fracture3D:
+		    collider.break_at(ray.get_collision_point(), 30.0, -ray.get_collision_normal())
+		[/codeblock]
+		[b]Cost:[/b] The cutting is done in the editor and saved in [member data]. A whole object is drawn and collides as one mesh. After it breaks, what stands is still one mesh, and only loose pieces are bodies of their own. They stop being bodies once they lie still, and vanish after [member piece_lifetime]. [member max_pieces] limits one object and [member ProjectSettings.physics/addestruct/max_pieces] the whole world; the oldest pieces make room for new ones.
+		The mesh does not have to be closed: open sheets are given a [member thickness], and models made of several shapes are joined. [Skeleton3D] deformation and blend shapes are ignored. Changing the scale of the node after it broke does not affect loose pieces. Freeing the node takes its pieces with it.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="break_at">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="force" type="float" />
+			<param index="2" name="direction" type="Vector3" default="Vector3(0, 0, 0)" />
+			<param index="3" name="source" type="Object" default="null" />
+			<description>
+				Hits the object at [param position], in global coordinates. [param force] is the momentum of the hit in kg⋅m/s (mass times speed), compared with [member strength]; it is felt fully at the point and fades to nothing at [member break_radius]. Pieces are thrown away from the point, and along [param direction] if given. Hits made in the same frame are worked out together at the end of it. [param source] is the node behind the hit, such as the character who fired; if [member only_allowed] is on, hits without an allowed source are ignored.
+			</description>
+		</method>
+		<method name="clear_pieces">
+			<return type="void" />
+			<description>
+				Removes every loose piece at once.
+			</description>
+		</method>
+		<method name="explode">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="force" type="float" />
+			<param index="3" name="source" type="Object" default="null" />
+			<description>
+				Hits everything within [param radius] of [param position], in global coordinates, and throws the pieces away from it. Put [param position] inside a hollow object to burst it. [param source] works as in [method break_at].
+			</description>
+		</method>
+		<method name="fracture">
+			<return type="bool" />
+			<description>
+				Cuts [member mesh] with the present settings and stores the result in [member data]. Returns [code]false[/code] if there was nothing solid to cut. This takes some milliseconds and reads the mesh back from the graphics card, so use it while loading rather than during play.
+			</description>
+		</method>
+		<method name="get_break_state" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				What is still standing, for a saved game. Empty if nothing broke. Give it to [method set_break_state] later. Loose pieces are not included.
+			</description>
+		</method>
+		<method name="get_loose_piece_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many pieces came off and are still there.
+			</description>
+		</method>
+		<method name="get_moving_piece_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many loose bodies have not come to rest. A chunk of several pieces counts as one.
+			</description>
+		</method>
+		<method name="get_standing_piece_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many pieces are still in place. [code]0[/code] if the mesh was not cut.
+			</description>
+		</method>
+		<method name="get_surface_override_material" qualifiers="const">
+			<return type="Material" />
+			<param index="0" name="surface" type="int" />
+			<description>
+				Returns the material that replaces the one of surface [param surface] of [member mesh].
+			</description>
+		</method>
+		<method name="get_surface_override_material_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many surfaces [member mesh] has.
+			</description>
+		</method>
+		<method name="get_world_piece_count" qualifiers="static">
+			<return type="int" />
+			<description>
+				How many loose pieces and chunks there are, of every [Fracture3D] together. Pieces merged by [member freeze_settled] are not counted.
+			</description>
+		</method>
+		<method name="is_broken" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once any piece has come off.
+			</description>
+		</method>
+		<method name="restore">
+			<return type="void" />
+			<description>
+				Makes the object whole again and removes its loose pieces.
+			</description>
+		</method>
+		<method name="set_break_state">
+			<return type="void" />
+			<param index="0" name="state" type="Dictionary" />
+			<description>
+				Puts the object back as it was when [method get_break_state] was called, without loose pieces.
+			</description>
+		</method>
+		<method name="set_surface_override_material">
+			<return type="void" />
+			<param index="0" name="surface" type="int" />
+			<param index="1" name="material" type="Material" />
+			<description>
+				Replaces the material of surface [param surface] of [member mesh].
+			</description>
+		</method>
+		<method name="shatter">
+			<return type="void" />
+			<param index="0" name="direction" type="Vector3" default="Vector3(0, 0, 0)" />
+			<description>
+				Breaks everything at once, wherever it is anchored. [param direction] throws the pieces that way. This is a command: it works no matter what [member only_allowed] says. Connect any signal without arguments to it, call it from a method track, or see [member shattered] and [member break_channel].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="allowed_groups" type="PackedStringArray" setter="set_allowed_groups" getter="get_allowed_groups" default="PackedStringArray()">
+			Groups whose nodes are on the allowed list, as well as everything inside them. Use this for things that are not in the scene from the start.
+		</member>
+		<member name="allowed_nodes" type="NodePath[]" setter="set_allowed_nodes" getter="get_allowed_nodes" default="[]">
+			The allowed list: nodes that may break this object even if [member only_allowed] is on, each with everything inside it.
+			Listed nodes also break it by animation, which physics alone would not notice. If a node holds a [Skeleton3D], its bones are followed: a robot only needs a punch animation, with no bodies on its hands. If it holds animated bodies, such as an [AnimatableBody3D] hammer, those are followed. Any other node, such as a [BoneAttachment3D] on one hand, counts as a point. A [CharacterBody3D] also breaks it by moving into it, see [member bump_to_break].
+			An [Area3D] or a single [CollisionShape3D] can be listed as well, for example a hit box on a fist. Areas inside a listed character are ignored unless they are listed themselves.
+			Bones moved by a [SkeletonModifier3D] are followed as they were before it; list a [BoneAttachment3D] instead.
+		</member>
+		<member name="anchors" type="int" setter="set_anchors" getter="get_anchors" default="4">
+			The sides that hold the object up. Pieces that touch one of them stay, unless they are hit themselves, along with all pieces connected to them. A wall stands on its bottom, a window is held on all four sides, a ceiling hangs from its edges. With none, everything falls at the first break. The editor draws the cracks of anchored pieces in blue.
+		</member>
+		<member name="animated_min_speed" type="float" setter="set_animated_min_speed" getter="get_animated_min_speed" default="2.0">
+			Animated things on the list break this object only if they move into it at least this fast. Slower touches and arms brushing along it are ignored.
+		</member>
+		<member name="animated_reach" type="float" setter="set_animated_reach" getter="get_animated_reach" default="0.2">
+			How far in front of a bone or a plain node the hit is felt. A wrist bone needs enough to get to the knuckles. Bodies use their shape instead.
+		</member>
+		<member name="animated_weight" type="float" setter="set_animated_weight" getter="get_animated_weight" default="30.0">
+			How heavy a punch is. Animated things have no mass, so the force of their hit is this times their speed, compared with [member strength].
+		</member>
+		<member name="break_channel" type="String" setter="set_break_channel" getter="get_break_channel" default="&quot;&quot;">
+			If not empty, the object shatters when something is transmitted on this [GlobalTransmit] channel, for example by a Transmit track in an animation. Objects with the same channel break together.
+		</member>
+		<member name="break_on_impact" type="bool" setter="set_break_on_impact" getter="is_breaking_on_impact" default="true">
+			If [code]true[/code], rigid bodies that run into it break it. This includes animated things in [member allowed_nodes]; key this in an animation to let only one moment of it count. The force is the mass of the body times the speed it came in with. A body that breaks through keeps part of its speed.
+		</member>
+		<member name="break_radius" type="float" setter="set_break_radius" getter="get_break_radius" default="0.6">
+			How far a hit reaches from its point.
+		</member>
+		<member name="bump_to_break" type="bool" setter="set_bump_to_break" getter="is_bumping_to_break" default="true">
+			If [code]true[/code], a listed [CharacterBody3D] breaks this object by running, jumping or falling into it, such as a player crashing through a floor. If [code]false[/code], how a character walks or turns does not count, only how it moves its limbs: a robot can then stand at the wall and only its punches break it. The force is [member animated_weight] times the speed, which must be at least [member animated_min_speed].
+		</member>
+		<member name="cast_shadow" type="int" setter="set_cast_shadow" getter="get_cast_shadow" enum="GeometryInstance3D.ShadowCastingSetting" default="1">
+			Whether the object casts shadows.
+		</member>
+		<member name="chunk_break_speed" type="float" setter="set_chunk_break_speed" getter="get_chunk_break_speed" default="3.0">
+			A falling chunk breaks into its pieces when it loses this much speed at once, such as when it lands. [code]0[/code] never breaks it. See [member fall_in_chunks].
+		</member>
+		<member name="clear_button" type="Callable" setter="" getter="_get_clear_button" default="Callable()">
+			Removes the cuts.
+		</member>
+		<member name="cut_at_impact" type="bool" setter="set_cut_at_impact" getter="is_cut_at_impact" default="false">
+			If [code]true[/code], the mesh is cut again around the point where it is first hit: glass cracks outwards from a bullet, concrete breaks smaller there. This happens on another thread and takes a few milliseconds, so the pieces come off a frame or so after the hit. Best for simple meshes such as panes. The pieces from the editor are used until then, for the whole object.
+		</member>
+		<member name="data" type="FractureData3D" setter="set_data" getter="get_data">
+			The pieces. Made by the [b]Fracture[/b] button or [method fracture]. If it is empty the mesh is cut in the background when the game starts.
+		</member>
+		<member name="density" type="float" setter="set_density" getter="get_density" default="800.0">
+			How heavy the material is. Decides the mass of loose pieces, and so how far a hit throws them.
+		</member>
+		<member name="fall_in_chunks" type="bool" setter="set_fall_in_chunks" getter="is_falling_in_chunks" default="true">
+			If [code]true[/code], pieces that lose their support stay together as one body until they land. This looks better, and costs less, than letting each fall by itself.
+		</member>
+		<member name="fracture_button" type="Callable" setter="" getter="_get_fracture_button" default="Callable()">
+			Cuts the mesh.
+		</member>
+		<member name="freeze_settled" type="bool" setter="set_freeze_settled" getter="is_freezing_settled" default="true">
+			If [code]true[/code], pieces that lie still are no longer bodies, only something to look at. They become bodies again if this object breaks under them. Turn it off if pieces must be kicked around later.
+		</member>
+		<member name="grain" type="Vector3" setter="set_grain" getter="get_grain" default="Vector3(0, 0, 0)">
+			The direction splinters run in. Leave it at zero to use the longest side of the mesh.
+		</member>
+		<member name="hollow" type="bool" setter="set_hollow" getter="is_hollow" default="false">
+			If [code]true[/code], a closed mesh is a shell with walls as thick as [member thickness], such as a tank or a barrel, instead of solid.
+		</member>
+		<member name="inside_material" type="Material" setter="set_inside_material" getter="get_inside_material">
+			The material of the broken faces. Its texture is laid flat with one repeat per unit; change that with [member BaseMaterial3D.uv1_scale]. If empty, the first material of the mesh is used.
+		</member>
+		<member name="jaggedness" type="float" setter="set_jaggedness" getter="get_jaggedness" default="0.35">
+			How rough the cuts are. [code]0[/code] makes flat cuts with far fewer triangles. Glass is always cut flat.
+		</member>
+		<member name="max_pieces" type="int" setter="set_max_pieces" getter="get_max_pieces" default="64">
+			The most loose pieces this object may have. When more come off, the oldest make room, and the smallest new ones are left out.
+		</member>
+		<member name="mesh" type="Mesh" setter="set_mesh" getter="get_mesh">
+			The mesh to break.
+		</member>
+		<member name="only_allowed" type="bool" setter="set_only_allowed" getter="is_only_allowed" default="false">
+			If [code]true[/code], only what is in [member allowed_nodes] or [member allowed_groups] can break this object. Everything else bounces off. With both lists empty nothing can, except the commands [method shatter], [member shattered] and [member break_channel].
+		</member>
+		<member name="pattern" type="int" setter="set_pattern" getter="get_pattern" enum="Fracture3D.Pattern" default="0">
+			How the material breaks.
+		</member>
+		<member name="piece_collision_layer" type="int" setter="set_piece_collision_layer" getter="get_piece_collision_layer" default="2147483648">
+			The physics layers of loose pieces. By default they are only on layer 32, so they do not block a player that does not look for it.
+		</member>
+		<member name="piece_collision_mask" type="int" setter="set_piece_collision_mask" getter="get_piece_collision_mask" default="2147483649">
+			The physics layers loose pieces collide with. By default layer 1, and layer 32 so that they pile up on each other. Turn layer 32 off to save work.
+		</member>
+		<member name="piece_count" type="int" setter="set_piece_count" getter="get_piece_count" default="24">
+			How many pieces to aim for. Glass and hollow meshes can end up with somewhat fewer or more.
+		</member>
+		<member name="piece_lifetime" type="float" setter="set_piece_lifetime" getter="get_piece_lifetime" default="12.0">
+			How long pieces stay after they come to rest. With [code]0[/code] they stay for good, and are drawn together as one mesh if [member freeze_settled] is on.
+		</member>
+		<member name="preview_spread" type="float" setter="set_preview_spread" getter="get_preview_spread" default="0.0">
+			Moves the pieces apart in the editor to show the cuts. Has no effect in the game and is not saved.
+		</member>
+		<member name="push_speed" type="float" setter="set_push_speed" getter="get_push_speed" default="1.5">
+			How fast pieces are pushed away from the point of a hit.
+		</member>
+		<member name="render_layers" type="int" setter="set_render_layers" getter="get_render_layers" default="1">
+			The [member VisualInstance3D.layers] of the object and its pieces.
+		</member>
+		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="1">
+			Another number gives another set of cracks.
+		</member>
+		<member name="shadow_min_size" type="float" setter="set_shadow_min_size" getter="get_shadow_min_size" default="0.25">
+			Loose pieces smaller than this cast no shadow. Moving shadows are costly near lights with shadow maps.
+		</member>
+		<member name="shattered" type="bool" setter="set_shattered" getter="is_shattered" default="false">
+			Turning this on breaks everything at once, like [method shatter], and turning it off makes the object whole again. It is meant to be keyed in an animation. Has no visible effect in the editor. It does not turn on by itself when the object is broken in another way; see [method is_broken].
+		</member>
+		<member name="splinter_length" type="float" setter="set_splinter_length" getter="get_splinter_length" default="6.0">
+			How many times longer than wide splinters are.
+		</member>
+		<member name="strength" type="float" setter="set_strength" getter="get_strength" default="20.0">
+			The force it takes to break a piece off, in kg⋅m/s. Weaker hits add up.
+		</member>
+		<member name="thickness" type="float" setter="set_thickness" getter="get_thickness" default="0.03">
+			How thick sheets and the walls of a [member hollow] mesh are, in the units of the mesh. It is added on the inside.
+		</member>
+		<member name="vanish_mode" type="int" setter="set_vanish_mode" getter="get_vanish_mode" enum="Fracture3D.VanishMode" default="1">
+			How pieces disappear.
+		</member>
+	</members>
+	<signals>
+		<signal name="broke">
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="pieces" type="int" />
+			<description>
+				Emitted each time pieces come off. [param position] is where the hit was, in global coordinates, and [param pieces] how many pieces it knocked off. Use it for sound and dust.
+			</description>
+		</signal>
+		<signal name="destroyed">
+			<description>
+				Emitted when nothing is left standing.
+			</description>
+		</signal>
+		<signal name="piece_landed">
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="speed" type="float" />
+			<description>
+				Emitted when a loose piece hits something, at most four times per physics frame. [param speed] is how much speed it lost, in meters per second.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="PATTERN_CHUNKS" value="0" enum="Pattern">
+			Uneven lumps, for concrete, stone and plaster.
+		</constant>
+		<constant name="PATTERN_GLASS" value="1" enum="Pattern">
+			Cracks that spread from one point and are joined by rings, for panes. The pane should be thin along one of its axes.
+		</constant>
+		<constant name="PATTERN_SPLINTERS" value="2" enum="Pattern">
+			Long pieces along the [member grain], for wood.
+		</constant>
+		<constant name="PATTERN_PLATES" value="3" enum="Pattern">
+			Even pieces spread over the surface, for metal tanks and panels. Best with [member hollow].
+		</constant>
+		<constant name="ANCHOR_LEFT" value="1" enum="AnchorFlags">
+			The side towards -X.
+		</constant>
+		<constant name="ANCHOR_RIGHT" value="2" enum="AnchorFlags">
+			The side towards +X.
+		</constant>
+		<constant name="ANCHOR_BOTTOM" value="4" enum="AnchorFlags">
+			The side towards -Y.
+		</constant>
+		<constant name="ANCHOR_TOP" value="8" enum="AnchorFlags">
+			The side towards +Y.
+		</constant>
+		<constant name="ANCHOR_BACK" value="16" enum="AnchorFlags">
+			The side towards -Z.
+		</constant>
+		<constant name="ANCHOR_FRONT" value="32" enum="AnchorFlags">
+			The side towards +Z.
+		</constant>
+		<constant name="VANISH_FADE" value="0" enum="VanishMode">
+			Pieces turn transparent. Only the Forward+ renderer shows this. The graphics driver may pause the game for a moment the first time a material fades.
+		</constant>
+		<constant name="VANISH_SHRINK" value="1" enum="VanishMode">
+			Pieces shrink to nothing.
+		</constant>
+	</constants>
+</class>

@@ -2696,6 +2696,9 @@
 			Time (in seconds) of inactivity before which a 3D physics body will put to sleep. See [constant PhysicsServer3D.SPACE_PARAM_BODY_TIME_TO_SLEEP].
 			[b]Note:[/b] This project setting is only effective when using GodotPhysics3D. It has no effect when using Jolt Physics.
 		</member>
+		<member name="physics/addestruct/max_pieces" type="int" setter="" getter="" default="160">
+			The most loose pieces all [Fracture3D] nodes may have together. When there are more, the oldest disappear.
+		</member>
 		<member name="physics/common/enable_object_picking" type="bool" setter="" getter="" default="true">
 			Enables [member Viewport.physics_object_picking] on the root viewport.
 		</member>
