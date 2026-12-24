@@ -263,6 +263,8 @@ ShaderTypes::ShaderTypes() {
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("debug_shadow_splits") });
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("fog_disabled") });
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("specular_occlusion_disabled") });
+		// Asosdot: decals leave it alone (liquid lies on top of the footprints).
+		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("decals_disabled") });
 		// Asosdot: planar "True Reflection" of the real scene on flat surfaces.
 		shader_modes[RSE::SHADER_SPATIAL].modes.push_back({ PNAME("true_reflection") });
 		// Asosdot rain: stay dry, or be a window (drops on glass, see BaseMaterial3D).

@@ -1,0 +1,523 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Liquid3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Liquid that pours, splashes, spreads over the floor, runs down steps and walls, and dries.
+	</brief_description>
+	<description>
+		A source of liquid and everything that comes out of it. Put it where the liquid should start: it pours along its own -Z axis, falls, splashes, and collects in puddles that find their own way over whatever has collision. Liquid runs down slopes and stairs, drips from edges, runs down walls, fills hollows and rooms, and flows on when a door opens or a floor breaks away.
+		[member liquid_type] sets everything for a known liquid at once: water, oil, blood, honey, lava and more. Each of these values can then be changed. The liquid's behavior comes from its physical properties, so a new liquid needs no code: thick liquids flow slowly and coil, stiff ones stay in heaps, dense ones make heavy things float.
+		Liquids can also dry and leave stains, cool down and harden, burn, put out fires, carry things that float, and be drained with a [LiquidDrain3D].
+		[codeblock]
+		# A barrel that leaks where it was shot, and burns if something hot gets there.
+		func _on_shot(hole: Vector3, normal: Vector3):
+			var oil = Liquid3D.new()
+			oil.liquid_type = Liquid3D.TYPE_OIL
+			oil.flow_rate = 0.8
+			oil.amount = 40.0
+					add_child(oil)
+			oil.global_position = hole
+			oil.look_at(hole + normal, Vector3.UP if absf(normal.y) &lt; 0.9 else Vector3.RIGHT)
+
+		# The player slips on it.
+		func _physics_process(delta):
+			var grip = 1.0 - oil.get_slipperiness_at(player.global_position)
+			player.friction = lerpf(0.5, 12.0, grip)
+		[/codeblock]
+		The liquid is made of columns ([member cell_size]) on top of the floor and of drops in the air. It lies on the physics collision shapes in [member collision_mask], not on the visible meshes. Only liquid that moves costs time: puddles at rest are skipped.
+		[b]Note:[/b] Moving bodies do not carry liquid. Liquid lies on static bodies, CSG shapes with collision, grid maps and animatable bodies, and falls on when these are gone.
+		[b]Note:[/b] For lakes, pools and rooms that are always full, [Water3D] is the better choice.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="absorb">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="liters" type="float" />
+			<description>
+				Takes up to [param liters] of liquid away within [param radius] of [param position], as a sponge or a mop would. Returns how many liters it got.
+			</description>
+		</method>
+		<method name="add_liquid">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="liters" type="float" />
+			<param index="2" name="radius" type="float" default="0.1" />
+			<param index="3" name="color" type="Color" default="Color(0, 0, 0, 0)" />
+			<description>
+				Puts [param liters] of liquid on the floor below [param position], without pouring it. The floor is searched up to 4 meters down. A [param color] with an alpha of [code]0[/code] stands for [member color]. Returns how many liters were added: [code]0.0[/code] if there is no floor.
+				See also [member start_puddle] and [method pour].
+			</description>
+		</method>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Removes all liquid, drops and stains at once. A source that is [member emitting] goes on.
+			</description>
+		</method>
+		<method name="extinguish">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" default="Vector3(0, 0, 0)" />
+			<param index="1" name="radius" type="float" default="0.0" />
+			<description>
+				Puts out the fire within [param radius] of [param position], or all of it if [param radius] is [code]0.0[/code].
+			</description>
+		</method>
+		<method name="fill_box">
+			<return type="float" />
+			<param index="0" name="transform" type="Transform3D" />
+			<param index="1" name="size" type="Vector3" />
+			<param index="2" name="color" type="Color" default="Color(0, 0, 0, 0)" />
+			<description>
+				Fills a box with liquid, all at once. [param transform] is the global place of its middle, [param size] its size. Between walls the liquid stays there, as in a bathtub. Without them the whole mass collapses and rushes off in every direction, as when a tank bursts. A box in the air is put on the floor below it, up to 4 meters down. A [param color] with an alpha of [code]0[/code] stands for [member color]. Returns how many liters it took.
+				[codeblock]
+				# The tank is gone, what was in it is not.
+				func _on_tank_broke():
+					liquid.fill_box(tank.global_transform, Vector3(2, 1, 2))
+					liquid.splash(tank.global_position, 2.0, 4.0)
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_bodies" qualifiers="const">
+			<return type="Node3D[]" />
+			<description>
+				Returns the bodies that are in the liquid right now.
+			</description>
+		</method>
+		<method name="get_color_at" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns the color of the liquid at [param position]. It differs from [member color] where liquids of several colors have mixed.
+			</description>
+		</method>
+		<method name="get_depth_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns how deep the liquid at [param position] is, in meters.
+			</description>
+		</method>
+		<method name="get_heat_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns how hot the liquid at [param position] still is, from [code]1.0[/code] (as it was poured) to [code]0.0[/code] (cold). It only cools if [member cooling_time] is set.
+			</description>
+		</method>
+		<method name="get_quality" qualifiers="static">
+			<return type="int" />
+			<description>
+				Returns the quality set with [method set_quality], as one of the [enum Quality] values.
+			</description>
+		</method>
+		<method name="get_remaining" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how many liters of [member amount] have not been poured yet. Returns [code]0.0[/code] if [member amount] is [code]0.0[/code] (endless).
+			</description>
+		</method>
+		<method name="get_slipperiness_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns how slippery the floor is at [param position], from [code]0.0[/code] (dry) to [member slipperiness]. Use it to lower the friction of a character that walks there. Liquid that has hardened is not slippery.
+			</description>
+		</method>
+		<method name="get_state" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns where all the liquid lies and how much was poured, to be saved and given to [method set_state] later. Drops in the air are left out.
+			</description>
+		</method>
+		<method name="get_surface_height_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns the global height of the liquid's surface at [param position], or the height of [param position] itself if there is no liquid.
+			</description>
+		</method>
+		<method name="get_velocity_at" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns how fast and where to the liquid flows at [param position], in meters per second.
+			</description>
+		</method>
+		<method name="get_volume" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much liquid there is, on the floor and in the air, in liters.
+			</description>
+		</method>
+		<method name="get_wet_area" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the area that is covered with liquid, in square meters.
+			</description>
+		</method>
+		<method name="ignite">
+			<return type="bool" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" default="0.3" />
+			<description>
+				Sets the liquid within [param radius] of [param position] on fire, from where it spreads. Returns [code]true[/code] if something caught fire. Only works if [member flammable] is [code]true[/code].
+			</description>
+		</method>
+		<method name="is_burning" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if any of the liquid burns.
+			</description>
+		</method>
+		<method name="is_burning_at" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns [code]true[/code] if the liquid at [param position] burns. Use it to hurt whoever stands there.
+			</description>
+		</method>
+		<method name="is_hard_at" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns [code]true[/code] if there is liquid at [param position] that has become solid. See [member hardening_time].
+			</description>
+		</method>
+		<method name="is_moving" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while liquid flows or falls, and [code]false[/code] when everything has come to rest.
+			</description>
+		</method>
+		<method name="pour">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="velocity" type="Vector3" />
+			<param index="2" name="liters" type="float" />
+			<param index="3" name="color" type="Color" default="Color(0, 0, 0, 0)" />
+			<param index="4" name="radius" type="float" default="0.03" />
+			<description>
+				Throws [param liters] of liquid into the air at [param position] with [param velocity], in drops spread over [param radius]. Use it for a thrown bucket, a burst pipe or a wound. A [param color] with an alpha of [code]0[/code] stands for [member color].
+			</description>
+		</method>
+		<method name="restart">
+			<return type="void" />
+			<description>
+				Starts pouring from the beginning, with the full [member amount]. Liquid that is already there stays.
+			</description>
+		</method>
+		<method name="set_quality" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="quality" type="int" />
+			<description>
+				Sets how all [Liquid3D] nodes are drawn, as one of the [enum Quality] values. Meant for a settings menu. The start value is [member ProjectSettings.rendering/liquid/quality]. It does not change how the liquid moves.
+			</description>
+		</method>
+		<method name="set_state">
+			<return type="void" />
+			<param index="0" name="state" type="Dictionary" />
+			<description>
+				Restores the liquid returned by [method get_state].
+			</description>
+		</method>
+		<method name="splash">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="strength" type="float" />
+			<description>
+				Pushes the liquid within [param radius] of [param position] outwards and throws some of it into the air, as an explosion or a heavy step does. [param strength] is about the speed it gets, in meters per second.
+			</description>
+		</method>
+		<method name="wake">
+			<return type="void" />
+			<description>
+				Makes all liquid look for its way again. Changes of the floor are noticed by themselves after a moment, this only speeds it up.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="affect_bodies" type="bool" setter="set_affect_bodies" getter="get_affect_bodies" default="true">
+			If [code]true[/code], rigid bodies float, are carried along and are pushed by the stream, and everything that moves makes waves and splashes. If [code]false[/code], the liquid ignores them, but the signals are still sent.
+		</member>
+		<member name="amount" type="float" setter="set_amount" getter="get_amount" default="0.0">
+			How many liters come out in total. Then [signal emptied] is sent. If [code]0.0[/code], it never ends.
+		</member>
+		<member name="buoyancy" type="float" setter="set_buoyancy" getter="get_buoyancy" default="1.0">
+			How strongly things float, compared to what [member density] would do. For one body only, set the metadata [code]liquid_buoyancy[/code] on it.
+		</member>
+		<member name="burn_rate" type="float" setter="set_burn_rate" getter="get_burn_rate" default="12.0">
+			How many millimeters of depth burn away in a minute.
+		</member>
+		<member name="burn_spread" type="float" setter="set_burn_spread" getter="get_burn_spread" default="0.6">
+			How fast fire spreads over the liquid, in meters per second.
+		</member>
+		<member name="cell_size" type="float" setter="set_cell_size" getter="get_cell_size" default="0.08">
+			The width of the columns the liquid on the floor is made of. Small values show more detail, but cover less area with the same [member max_cells] and cost more: half the size needs four times as many columns. Changing it removes the liquid.
+		</member>
+		<member name="clarity" type="float" setter="set_clarity" getter="get_clarity" default="3.0">
+			How deep the liquid can be until nothing below it is visible. Large for clear water, tiny for paint.
+		</member>
+		<member name="clinging" type="float" setter="set_clinging" getter="get_clinging" default="0.35">
+			How much stays on walls it hits and runs down there, instead of falling.
+		</member>
+		<member name="cold_viscosity" type="float" setter="set_cold_viscosity" getter="get_cold_viscosity" default="1.0">
+			How many times thicker the liquid is when it is cold than when it was poured. See [member cooling_time].
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="1">
+			The physics layers that liquid lies on and that stop it.
+		</member>
+		<member name="color" type="Color" setter="set_color" getter="get_color" default="Color(0.72, 0.85, 0.88, 1)">
+			The color of the liquid. Liquid that was poured before keeps its own, and colors mix where they meet.
+		</member>
+		<member name="cooling_time" type="float" setter="set_cooling_time" getter="get_cooling_time" default="0.0">
+			How many seconds the liquid stays hot. While it cools, it loses its [member glow] and becomes thicker. If [code]0.0[/code], it never cools.
+		</member>
+		<member name="crust_color" type="Color" setter="set_crust_color" getter="get_crust_color" default="Color(0.03, 0.028, 0.027, 1)">
+			The color of the crust that hot liquid gets when it cools.
+		</member>
+		<member name="density" type="float" setter="set_density" getter="get_density" default="1000.0">
+			How heavy the liquid is. Things that are lighter float: water has 1000, mercury 13500.
+		</member>
+		<member name="drag" type="float" setter="set_drag" getter="get_drag" default="1.0">
+			How strongly the liquid slows down what moves in it. Thick liquids do more.
+		</member>
+		<member name="emitting" type="bool" setter="set_emitting" getter="is_emitting" default="true">
+			If [code]true[/code], liquid comes out. If [code]false[/code], the source is closed, and what is there goes on flowing.
+		</member>
+		<member name="evaporation" type="float" setter="set_evaporation" getter="get_evaporation" default="0.4">
+			How many millimeters of depth dry away in a minute. If [code]0.0[/code], puddles stay forever.
+		</member>
+		<member name="fire_color" type="Color" setter="set_fire_color" getter="get_fire_color" default="Color(1, 0.42, 0.1, 1)">
+			The color of the flames and of their light.
+		</member>
+		<member name="fire_light" type="bool" setter="set_fire_light" getter="get_fire_light" default="true">
+			If [code]true[/code], fire lights up its surroundings.
+		</member>
+		<member name="flame_height" type="float" setter="set_flame_height" getter="get_flame_height" default="0.7">
+			How high the flames are.
+		</member>
+		<member name="flammable" type="bool" setter="set_flammable" getter="get_flammable" default="false">
+			If [code]true[/code], the liquid can be set on fire with [method ignite] or by another liquid that [member sets_fire].
+		</member>
+		<member name="flow_rate" type="float" setter="set_flow_rate" getter="get_flow_rate" default="1.0">
+			How many liters come out per second.
+		</member>
+		<member name="foam_amount" type="float" setter="set_foam_amount" getter="get_foam_amount" default="0.6">
+			How much foam and how many bubbles appear where the liquid is stirred up.
+		</member>
+		<member name="foam_color" type="Color" setter="set_foam_color" getter="get_foam_color" default="Color(0.9, 0.93, 0.95, 1)">
+			The color of the foam.
+		</member>
+		<member name="footprints" type="float" setter="set_footprints" getter="get_footprints" default="0.6">
+			How strong the prints are that characters leave after they walked through it. Only [CharacterBody3D] nodes leave them, and only if [member stain] is above [code]0.0[/code].
+		</member>
+		<member name="glow" type="float" setter="set_glow" getter="get_glow" default="0.0">
+			How brightly the liquid shines while it is hot.
+		</member>
+		<member name="glow_color" type="Color" setter="set_glow_color" getter="get_glow_color" default="Color(1, 0.35, 0.05, 1)">
+			The color it shines in.
+		</member>
+		<member name="gurgle" type="float" setter="set_gurgle" getter="get_gurgle" default="0.25">
+			How unevenly it comes out, as from a bottle that has to let air in.
+		</member>
+		<member name="hardening_time" type="float" setter="set_hardening_time" getter="get_hardening_time" default="0.0">
+			How many seconds it takes until the liquid becomes solid and does not flow anymore. If [code]0.0[/code], it stays liquid.
+		</member>
+		<member name="liquid_type" type="int" setter="set_liquid_type" getter="get_liquid_type" enum="Liquid3D.LiquidType" default="1">
+			Sets all values below for a known liquid. Changing one of them makes this [constant TYPE_CUSTOM]. The others keep their values, so any type is a good start for a liquid of your own.
+		</member>
+		<member name="max_cells" type="int" setter="set_max_cells" getter="get_max_cells" default="16000">
+			The largest number of columns, and so the largest area: [code]max_cells * cell_size * cell_size[/code] square meters. When it is reached, the liquid gets deeper instead of wider.
+		</member>
+		<member name="max_drops" type="int" setter="set_max_drops" getter="get_max_drops" default="600">
+			The largest number of drops in the air and on walls. When it is reached, drops become bigger instead.
+		</member>
+		<member name="metallic" type="float" setter="set_metallic" getter="get_metallic" default="0.0">
+			How metallic the surface looks.
+		</member>
+		<member name="normal_texture" type="Texture2D" setter="set_normal_texture" getter="get_normal_texture">
+			A normal map for the surface. It is repeated every [member texture_size] meters and flows along with the liquid.
+		</member>
+		<member name="nozzle_radius" type="float" setter="set_nozzle_radius" getter="get_nozzle_radius" default="0.03">
+			The radius of the opening. When little comes out of a big opening, the stream is thinner than this.
+		</member>
+		<member name="pour_into" type="NodePath" setter="set_pour_into" getter="get_pour_into" default="NodePath(&quot;&quot;)">
+			Another [Liquid3D] that gets this one's liquid when it lands. Several sources can share one puddle this way, each with its own [member color]. That is also how colors mix.
+		</member>
+		<member name="pour_sound" type="AudioStream" setter="set_pour_sound" getter="get_pour_sound">
+			A sound that is played where the stream lands. It should loop.
+		</member>
+		<member name="pour_speed" type="float" setter="set_pour_speed" getter="get_pour_speed" default="1.0">
+			How fast the liquid leaves the opening, along the node's -Z axis. If the node points up it is a fountain, if it points sideways a leak.
+		</member>
+		<member name="preview" type="bool" setter="set_preview" getter="is_preview" default="false">
+			If [code]true[/code], the liquid flows in the editor. It is not saved with the scene.
+		</member>
+		<member name="puddle_thickness" type="float" setter="set_puddle_thickness" getter="get_puddle_thickness" default="0.004">
+			How thick a puddle on a flat floor is before it spreads. Thin puddles are bigger.
+		</member>
+		<member name="puts_out_fire" type="bool" setter="set_puts_out_fire" getter="get_puts_out_fire" default="true">
+			If [code]true[/code], this liquid puts out other burning liquids it reaches.
+		</member>
+		<member name="raggedness" type="float" setter="set_raggedness" getter="get_raggedness" default="0.6">
+			How irregular the edges of puddles are. At [code]0.0[/code] they are smooth.
+		</member>
+		<member name="refraction" type="float" setter="set_refraction" getter="get_refraction" default="0.6">
+			How much what lies below the surface looks bent.
+		</member>
+		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="0.04">
+			How rough the surface is. Low values reflect like a mirror.
+		</member>
+		<member name="sets_fire" type="bool" setter="set_sets_fire" getter="get_sets_fire" default="false">
+			If [code]true[/code], this liquid sets others on fire that are [member flammable], as long as it is hot.
+		</member>
+		<member name="sheen" type="float" setter="set_sheen" getter="get_sheen" default="0.0">
+			How strongly the surface shimmers in rainbow colors, like oil on a wet street.
+		</member>
+		<member name="slipperiness" type="float" setter="set_slipperiness" getter="get_slipperiness" default="0.3">
+			How slippery the floor becomes. The engine does not slow or trip anybody by itself: see [method get_slipperiness_at].
+		</member>
+		<member name="smoke" type="float" setter="set_smoke" getter="get_smoke" default="0.5">
+			How much smoke a fire makes.
+		</member>
+		<member name="splash_sound" type="AudioStream" setter="set_splash_sound" getter="get_splash_sound">
+			A sound for splashes of bodies that fall or run into the liquid.
+		</member>
+		<member name="splashing" type="float" setter="set_splashing" getter="get_splashing" default="1.0">
+			How much of the liquid splashes away where it lands or is stepped into.
+		</member>
+		<member name="spread" type="float" setter="set_spread" getter="get_spread" default="3.0">
+			How wide the stream opens, in degrees.
+		</member>
+		<member name="stain" type="float" setter="set_stain" getter="get_stain" default="0.35">
+			How visible the stain is that the liquid leaves behind where it was.
+		</member>
+		<member name="stain_color" type="Color" setter="set_stain_color" getter="get_stain_color" default="Color(0, 0, 0, 0)">
+			The color of stains. If its alpha is [code]0[/code], they have the color of the liquid.
+		</member>
+		<member name="stain_time" type="float" setter="set_stain_time" getter="get_stain_time" default="60.0">
+			How many seconds stains stay visible. If [code]0.0[/code], they stay forever.
+		</member>
+		<member name="start_puddle" type="float" setter="set_start_puddle" getter="get_start_puddle" default="0.0">
+			How many liters already lie below the node when the scene starts.
+		</member>
+		<member name="stiffness" type="float" setter="set_stiffness" getter="get_stiffness" default="0.0">
+			How much force the liquid resists before it flows at all. Above [code]0.0[/code] it stays in heaps, like mud, slime or ketchup.
+		</member>
+		<member name="surface_detail" type="float" setter="set_surface_detail" getter="get_surface_detail" default="0.5">
+			How strong ripples and waves on the surface are.
+		</member>
+		<member name="surface_texture" type="Texture2D" setter="set_surface_texture" getter="get_surface_texture">
+			A texture that is multiplied with the color, for example for dirt or marbling. It flows along with the liquid.
+		</member>
+		<member name="texture_size" type="float" setter="set_texture_size" getter="get_texture_size" default="1.0">
+			After how many meters [member surface_texture] and [member normal_texture] repeat.
+		</member>
+		<member name="viscosity" type="float" setter="set_viscosity" getter="get_viscosity" default="1.0">
+			How thick the liquid is, compared to water. Oil is about 80, honey 5000.
+		</member>
+	</members>
+	<signals>
+		<signal name="body_entered">
+			<param index="0" name="body" type="Node3D" />
+			<description>
+				Sent when [param body] gets into the liquid on the floor. A thin film is enough.
+			</description>
+		</signal>
+		<signal name="body_exited">
+			<param index="0" name="body" type="Node3D" />
+			<description>
+				Sent when [param body] has left the liquid.
+			</description>
+		</signal>
+		<signal name="body_hit">
+			<param index="0" name="body" type="Node3D" />
+			<param index="1" name="position" type="Vector3" />
+			<param index="2" name="liters" type="float" />
+			<description>
+				Sent when falling or spraying liquid hits [param body], once per physics frame. [param liters] is how much it was.
+			</description>
+		</signal>
+		<signal name="body_splashed">
+			<param index="0" name="body" type="Node3D" />
+			<param index="1" name="position" type="Vector3" />
+			<param index="2" name="speed" type="float" />
+			<description>
+				Sent when [param body] falls into the liquid or stamps in it. [param speed] is how fast it was, in meters per second.
+			</description>
+		</signal>
+		<signal name="burned_out">
+			<description>
+				Sent when a fire is over.
+			</description>
+		</signal>
+		<signal name="dried_up">
+			<description>
+				Sent when no liquid is left on the floor. Stains may still be there.
+			</description>
+		</signal>
+		<signal name="emptied">
+			<description>
+				Sent when all of [member amount] has been poured.
+			</description>
+		</signal>
+		<signal name="ignited">
+			<description>
+				Sent when the liquid catches fire.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="TYPE_CUSTOM" value="0" enum="LiquidType">
+			A liquid of your own.
+		</constant>
+		<constant name="TYPE_WATER" value="1" enum="LiquidType">
+			Clear water. It splashes, dries and puts out fires.
+		</constant>
+		<constant name="TYPE_OIL" value="2" enum="LiquidType">
+			Dark oil with a rainbow sheen. It is slippery and burns with a lot of smoke.
+		</constant>
+		<constant name="TYPE_FUEL" value="3" enum="LiquidType">
+			Thin, clear fuel. It spreads far and burns fast.
+		</constant>
+		<constant name="TYPE_BLOOD" value="4" enum="LiquidType">
+			Blood. It runs down walls and dries to dark stains.
+		</constant>
+		<constant name="TYPE_MILK" value="5" enum="LiquidType">
+			White milk.
+		</constant>
+		<constant name="TYPE_PAINT" value="6" enum="LiquidType">
+			Thick paint that covers everything and hardens.
+		</constant>
+		<constant name="TYPE_HONEY" value="7" enum="LiquidType">
+			Clear, golden honey that flows very slowly.
+		</constant>
+		<constant name="TYPE_MUD" value="8" enum="LiquidType">
+			Heavy, dull mud that stays in heaps.
+		</constant>
+		<constant name="TYPE_SLIME" value="9" enum="LiquidType">
+			Stiff, half clear slime.
+		</constant>
+		<constant name="TYPE_ACID" value="10" enum="LiquidType">
+			Glowing, bubbling acid.
+		</constant>
+		<constant name="TYPE_LAVA" value="11" enum="LiquidType">
+			Glowing lava. It gets a crust, becomes hard, and sets fires.
+		</constant>
+		<constant name="TYPE_MERCURY" value="12" enum="LiquidType">
+			Mercury, a mirror that is so heavy that iron floats on it.
+		</constant>
+		<constant name="QUALITY_LOW" value="0" enum="Quality">
+			The liquid is simply blended over the floor. Nothing below it looks bent.
+		</constant>
+		<constant name="QUALITY_MEDIUM" value="1" enum="Quality">
+			The floor below the liquid is bent and colored by its depth. Reflections only show the sky and reflection probes.
+		</constant>
+		<constant name="QUALITY_HIGH" value="2" enum="Quality">
+			The surface also reflects what is near it on the screen.
+		</constant>
+	</constants>
+</class>

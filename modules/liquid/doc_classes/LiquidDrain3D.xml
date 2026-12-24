@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LiquidDrain3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Takes liquid away: a drain in the floor, a pump, or a bucket that fills up.
+	</brief_description>
+	<description>
+		Removes the liquid of all [Liquid3D] nodes that it reaches. The liquid around it is pulled towards it. With a [member capacity] it is a bucket instead, which counts what was caught and sends [signal filled] when it is full.
+		[codeblock]
+		# A puzzle: fill the tank to open the door.
+		func _ready():
+			$LiquidDrain3D.capacity = 20.0
+			$LiquidDrain3D.filled.connect($Door.open)
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="capacity" type="float" setter="set_capacity" getter="get_capacity" default="0.0">
+			How many liters fit in. If [code]0.0[/code], it never gets full.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			If [code]false[/code], the drain is closed.
+		</member>
+		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="0.15">
+			How far around the node it takes liquid.
+		</member>
+		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="2.0">
+			How many liters it takes per second at most.
+		</member>
+		<member name="total" type="float" setter="set_total" getter="get_total">
+			How many liters it has taken so far. Set it to [code]0.0[/code] to empty the bucket.
+		</member>
+	</members>
+	<signals>
+		<signal name="drained">
+			<param index="0" name="liters" type="float" />
+			<description>
+				Sent every physics frame in which something was taken. [param liters] is how much.
+			</description>
+		</signal>
+		<signal name="filled">
+			<description>
+				Sent when [member capacity] is reached.
+			</description>
+		</signal>
+	</signals>
+</class>
