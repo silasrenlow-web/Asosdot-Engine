@@ -342,8 +342,10 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 		InstanceLightData *light = static_cast<InstanceLightData *>(B->base_data);
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(A->base_data);
 
-		if (!(light->cull_mask & A->layer_mask)) {
-			// Early return if the object's layer mask doesn't match the light's cull mask.
+		if (!geom->lights.has(B)) {
+			// Early return if they were never paired. This can't ask whether the layer mask matches the
+			// light's cull mask: either may have changed since they were paired, and the geometry would
+			// then keep a pointer to a light that is about to be freed.
 			return;
 		}
 
