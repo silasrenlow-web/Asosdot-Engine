@@ -2209,6 +2209,12 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 		}
 	}
 
+	// Texture streaming wants to know how large things are on screen.
+	float streaming_pixels = 0.0f;
+	if (p_render_list == RENDER_LIST_OPAQUE && p_pass_mode == PASS_MODE_COLOR && p_render_data->render_buffers.is_valid() && TextureStreaming::get_singleton() && TextureStreaming::get_singleton()->is_active()) {
+		streaming_pixels = p_render_data->render_buffers->get_internal_size().x / MAX(p_render_data->scene_data->cam_projection.get_lod_multiplier(), 0.001f);
+	}
+
 	//fill list
 
 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
@@ -2292,7 +2298,15 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 			lod_distance = surface_distance.length();
 		}
 
+		float streaming_pixels_per_meter = 0.0f;
+		if (streaming_pixels > 0.0f) {
+			streaming_pixels_per_meter = streaming_pixels * inst->lod_model_scale / (p_render_data->scene_data->cam_orthogonal ? 1.0f : MAX(lod_distance, 0.4f));
+		}
+
 		while (surf) {
+			if (streaming_pixels > 0.0f) {
+				surf->material->report_streaming(streaming_pixels_per_meter, mesh_storage->mesh_surface_get_uv_density(surf->surface));
+			}
 			surf->sort.uses_lightmap = 0;
 
 			// LOD

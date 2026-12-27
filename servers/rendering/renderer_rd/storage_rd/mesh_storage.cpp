@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/texture_streaming.h"
 
 using namespace RendererRD;
 
@@ -463,6 +464,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
 
 	s->uv_scale = new_surface.uv_scale;
+	if (TextureStreaming::get_singleton() && TextureStreaming::get_singleton()->is_active()) {
+		s->uv_density = _compute_uv_density(new_surface);
+	}
 
 	if (mesh->blend_shape_count > 0) {
 		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
@@ -654,6 +658,65 @@ MeshStorage::Mesh::Surface *MeshStorage::_ensure_surface_blas(RID p_mesh, int p_
 	_extract_surface_shading_data(s, self->mesh_get_surface(p_mesh, p_surface));
 
 	return s;
+}
+
+float MeshStorage::_compute_uv_density(const RenderingServerTypes::SurfaceData &p_data) {
+	const uint64_t format = p_data.format;
+	if (p_data.primitive != RSE::PRIMITIVE_TRIANGLES || !(format & RSE::ARRAY_FORMAT_TEX_UV) || !(format & RSE::ARRAY_FORMAT_VERTEX) || (format & RSE::ARRAY_FLAG_USE_2D_VERTICES) || p_data.vertex_count == 0) {
+		return 0.0f;
+	}
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t vertex_stride = 0;
+	uint32_t normal_stride = 0;
+	uint32_t attribute_stride = 0;
+	uint32_t skin_stride = 0;
+	RS::get_singleton()->mesh_surface_make_offsets_from_format(format, p_data.vertex_count, p_data.index_count, offsets, vertex_stride, normal_stride, attribute_stride, skin_stride);
+
+	const bool compressed = format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	const uint8_t *vertices = p_data.vertex_data.ptr();
+	const uint8_t *attributes = p_data.attribute_data.ptr() + offsets[RSE::ARRAY_TEX_UV];
+	const Vector2 uv_scale = compressed && !p_data.uv_scale.is_zero_approx() ? Vector2(p_data.uv_scale.x, p_data.uv_scale.y) : Vector2(1, 1);
+
+	const auto get_position = [&](uint32_t p_index) {
+		const uint8_t *p = vertices + p_index * vertex_stride;
+		if (compressed) {
+			const uint16_t *v = (const uint16_t *)p;
+			return p_data.aabb.position + Vector3(v[0], v[1], v[2]) / 65535.0f * p_data.aabb.size;
+		}
+		const float *v = (const float *)p;
+		return Vector3(v[0], v[1], v[2]);
+	};
+	const auto get_uv = [&](uint32_t p_index) {
+		const uint8_t *p = attributes + p_index * attribute_stride;
+		if (compressed) {
+			const uint16_t *v = (const uint16_t *)p;
+			return Vector2(v[0], v[1]) / 65535.0f * uv_scale;
+		}
+		const float *v = (const float *)p;
+		return Vector2(v[0], v[1]);
+	};
+
+	const uint32_t count = p_data.index_count ? p_data.index_count : p_data.vertex_count;
+	const uint32_t triangles = count / 3;
+	const bool wide = p_data.index_count && p_data.vertex_count > 65536;
+	const uint8_t *indices = p_data.index_data.ptr();
+	// A few hundred triangles are enough for an average.
+	const uint32_t step = MAX(1u, triangles / 256);
+	double area = 0.0;
+	double uv_area = 0.0;
+	for (uint32_t t = 0; t < triangles; t += step) {
+		uint32_t i[3] = { t * 3, t * 3 + 1, t * 3 + 2 };
+		if (p_data.index_count) {
+			for (uint32_t &index : i) {
+				index = wide ? ((const uint32_t *)indices)[index] : ((const uint16_t *)indices)[index];
+			}
+		}
+		const Vector3 a = get_position(i[0]);
+		const Vector2 ua = get_uv(i[0]);
+		area += (get_position(i[1]) - a).cross(get_position(i[2]) - a).length();
+		uv_area += Math::abs((get_uv(i[1]) - ua).cross(get_uv(i[2]) - ua));
+	}
+	return area > 0.0 && uv_area > 0.0 ? float(Math::sqrt(uv_area / area)) : 0.0f;
 }
 
 void MeshStorage::_extract_surface_shading_data(Mesh::Surface *p_surface, const RenderingServerTypes::SurfaceData &p_data) {

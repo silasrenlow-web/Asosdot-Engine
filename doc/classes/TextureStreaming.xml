@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="TextureStreaming" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Keeps only the texture detail that can be seen in video memory.
+	</brief_description>
+	<description>
+		Imported textures ([CompressedTexture2D]) are loaded with their small mipmaps first. While the game runs, the renderer measures how many pixels each texture covers on screen, and a thread of its own reads finer mipmaps from the texture file for what is near and coarser ones for what is far away, within a memory budget. The texture files themselves are never changed, and the full size is used whenever the camera comes close enough to see it and the budget allows it.
+		Streaming is off by default on desktop and on by default on mobile, see [member ProjectSettings.rendering/textures/streaming/enabled]. It needs the Forward+ or the Mobile renderer, and it does not run in the editor.
+		What is streamed:
+		- Textures with mipmaps that are larger than [member ProjectSettings.rendering/textures/streaming/initial_size].
+		- Textures without mipmaps of 2048 pixels or more; smaller ones only become smaller as a decal or when memory is short. These have to be unpacked whole for every change, so importing them with mipmaps is faster.
+		- Textures of [Decal]s and light projectors use up to [member decal_texture_size], because they are all copied into one shared texture.
+		What always gets the full size: anything drawn in 2D, particle, sky and fog materials, and materials whose shader uses [code]texelFetch()[/code] or [code]textureSize()[/code].
+		[method Texture2D.get_width], [method Texture2D.get_height] and [method Texture2D.get_image] always give the full size.
+		[codeblock]
+		# Wait behind a loading screen until the first view is sharp.
+		while TextureStreaming.is_loading():
+		    await get_tree().process_frame
+
+		var stats = TextureStreaming.get_statistics()
+		print("%d of %d MB" % [stats.memory_used / 1048576, stats.memory_full / 1048576])
+		[/codeblock]
+		[b]Note:[/b] For materials with a custom [Shader], streaming cannot know how the shader scales its texture coordinates, and assumes that a texture covers at least 4 meters. If such a texture looks blurry, raise [member detail_bias].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what streaming is doing, with these keys:
+				- [code]textures[/code]: number of streamed textures.
+				- [code]memory_used[/code], [code]memory_full[/code]: bytes the streamed textures take now, and would take without streaming.
+				- [code]memory_budget[/code]: the budget in bytes.
+				- [code]loading[/code]: textures being read right now.
+				- [code]swaps[/code]: how many times a texture has changed its size so far.
+				- [code]pressure[/code]: how many mipmap levels everything is coarser by, to fit in the budget. [code]0.0[/code] when everything fits.
+			</description>
+		</method>
+		<method name="get_texture_list" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				Returns one dictionary for each streamed texture with the keys [code]path[/code], [code]full_size[/code], [code]size[/code] (in memory now), [code]memory[/code] (in bytes), [code]wanted_size[/code] (what the last view asked for) and [code]use[/code] ([code]"3d"[/code], [code]"decal"[/code] or [code]"full"[/code]).
+			</description>
+		</method>
+		<method name="is_loading" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while any texture still waits for the detail it should have.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="decal_texture_size" type="int" setter="set_decal_texture_size" getter="get_decal_texture_size">
+			The largest size for textures of decals and light projectors. Starts with [member ProjectSettings.rendering/textures/streaming/decal_texture_size].
+		</member>
+		<member name="detail_bias" type="float" setter="set_detail_bias" getter="get_detail_bias">
+			Mipmap levels to load more ([code]1.0[/code] is twice the size) or less than what the view asks for. Starts with [member ProjectSettings.rendering/textures/streaming/detail_bias].
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled">
+			Turning this off brings every streamed texture back to its full size. Turning it on affects textures that are loaded from then on.
+		</member>
+		<member name="memory_budget_mb" type="int" setter="set_memory_budget_mb" getter="get_memory_budget_mb">
+			Memory for streamed textures in megabytes. [code]0[/code] means no limit. When what is seen does not fit, everything gets coarser evenly. Starts with [member ProjectSettings.rendering/textures/streaming/memory_budget_mb].
+		</member>
+	</members>
+</class>

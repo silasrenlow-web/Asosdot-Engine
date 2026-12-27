@@ -894,6 +894,12 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 			!RD::get_singleton()->texture_is_valid(ctc.specular)) {
 		{ //diffuse
 			t = get_texture(ct->diffuse);
+			if (TextureStreaming::get_singleton() && TextureStreaming::get_singleton()->is_active()) {
+				// 2D draws show textures at their own size.
+				TextureStreaming::get_singleton()->mark_pinned(ct->diffuse);
+				TextureStreaming::get_singleton()->mark_pinned(ct->normal_map);
+				TextureStreaming::get_singleton()->mark_pinned(ct->specular);
+			}
 			if (!t) {
 				ctc.diffuse = texture_rd_get_default(DEFAULT_RD_TEXTURE_WHITE);
 				ct->size_cache = Size2i(1, 1);
@@ -3780,9 +3786,16 @@ void TextureStorage::update_decal_atlas() {
 
 			Texture *src_tex = get_texture(E.key);
 
-			si.size.width = (src_tex->width / border) + 1;
-			si.size.height = (src_tex->height / border) + 1;
 			si.pixel_size = Size2i(src_tex->width, src_tex->height);
+			if (TextureStreaming::get_singleton() && TextureStreaming::get_singleton()->is_active()) {
+				// A texture that was just added may still be there in full.
+				const int largest = TextureStreaming::get_singleton()->get_decal_texture_size();
+				while (MAX(si.pixel_size.width, si.pixel_size.height) > largest) {
+					si.pixel_size = Size2i(MAX(1, si.pixel_size.width >> 1), MAX(1, si.pixel_size.height >> 1));
+				}
+			}
+			si.size.width = (si.pixel_size.width / border) + 1;
+			si.size.height = (si.pixel_size.height / border) + 1;
 
 			if (base_size < (uint32_t)si.size.width) {
 				base_size = Math::nearest_power_of_2_templated(si.size.width);
@@ -3951,6 +3964,9 @@ void TextureStorage::texture_add_to_decal_atlas(RID p_texture, bool p_panorama_t
 		t.panorama_to_dp_users = p_panorama_to_dp ? 1 : 0;
 		decal_atlas.textures[p_texture] = t;
 		decal_atlas.dirty = true;
+		if (TextureStreaming::get_singleton()) {
+			TextureStreaming::get_singleton()->mark_decal(p_texture);
+		}
 	} else {
 		DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 		t->users++;

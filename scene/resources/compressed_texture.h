@@ -32,6 +32,7 @@
 
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server_enums.h"
+#include "servers/rendering/texture_streaming.h"
 
 class BitMap;
 
@@ -66,6 +67,17 @@ private:
 	int w = 0;
 	int h = 0;
 	mutable Ref<BitMap> alpha_cache;
+
+	// Texture streaming. Null for textures that are always loaded whole.
+	mutable TextureStreaming::Entry *streaming_entry = nullptr;
+	bool _load_streamed(const String &p_path);
+	static bool _read_streaming_header(const Ref<FileAccess> &p_file, int &r_width, int &r_height, DataFormat &r_data_format, uint32_t &r_mipmaps, Image::Format &r_format);
+	static Ref<Image> _load_level(const String &p_path, int p_level);
+	_FORCE_INLINE_ void _require_full() const {
+		if (unlikely(streaming_entry)) {
+			TextureStreaming::get_singleton()->require_full_now(streaming_entry);
+		}
+	}
 
 	Error _load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_size_limit = 0);
 	virtual void reload_from_file() override;

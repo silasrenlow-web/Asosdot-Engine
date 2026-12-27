@@ -129,7 +129,145 @@ Image::Format CompressedTexture2D::get_format() const {
 	return format;
 }
 
+bool CompressedTexture2D::_read_streaming_header(const Ref<FileAccess> &p_file, int &r_width, int &r_height, DataFormat &r_data_format, uint32_t &r_mipmaps, Image::Format &r_format) {
+	uint8_t header[4];
+	p_file->get_buffer(header, 4);
+	if (header[0] != 'G' || header[1] != 'S' || header[2] != 'T' || header[3] != '2' || p_file->get_32() > FORMAT_VERSION) {
+		return false; // load() tells what is wrong with it.
+	}
+	r_width = p_file->get_32();
+	r_height = p_file->get_32();
+	p_file->seek(p_file->get_position() + 5 * sizeof(uint32_t)); // Flags, mipmap limit and three reserved ones.
+	r_data_format = DataFormat(p_file->get_32());
+	const int data_width = p_file->get_16();
+	const int data_height = p_file->get_16();
+	r_mipmaps = p_file->get_32();
+	r_format = Image::Format(p_file->get_32());
+	// A file whose data has another size than the texture is not worth the special case.
+	return data_width == r_width && data_height == r_height && r_data_format != DATA_FORMAT_BASIS_UNIVERSAL && r_format >= 0 && r_format < Image::FORMAT_MAX;
+}
+
+Ref<Image> CompressedTexture2D::_load_level(const String &p_path, int p_level) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), Ref<Image>(), vformat("Unable to open file: %s.", p_path));
+	int width;
+	int height;
+	DataFormat data_format;
+	uint32_t mipmaps;
+	Image::Format image_format;
+	if (!_read_streaming_header(f, width, height, data_format, mipmaps, image_format)) {
+		return Ref<Image>();
+	}
+
+	if (data_format == DATA_FORMAT_IMAGE) {
+		// All mipmaps in a row, the largest first: read from the wanted one to the end.
+		const int64_t size = Image::get_image_data_size(width, height, image_format, mipmaps > 0);
+		int level_width = width;
+		int level_height = height;
+		const int64_t offset = p_level > 0 ? Image::get_image_mipmap_offset_and_dimensions(width, height, image_format, p_level, level_width, level_height) : 0;
+		Vector<uint8_t> data;
+		data.resize(size - offset);
+		f->seek(f->get_position() + offset);
+		f->get_buffer(data.ptrw(), data.size());
+		return Image::create_from_data(level_width, level_height, mipmaps > 0, image_format, data);
+	}
+
+	// PNG or WebP, one file for each mipmap.
+	Vector<uint8_t> chain;
+	Ref<Image> first;
+	for (uint32_t i = 0; i <= mipmaps; i++) {
+		const uint32_t size = f->get_32();
+		if (mipmaps > 0 && i < uint32_t(p_level)) {
+			f->seek(f->get_position() + size);
+			continue;
+		}
+		Vector<uint8_t> packed;
+		packed.resize(size);
+		f->get_buffer(packed.ptrw(), size);
+		Ref<Image> image;
+		if (data_format == DATA_FORMAT_PNG && Image::png_unpacker) {
+			image = Image::png_unpacker(packed);
+		} else if (data_format == DATA_FORMAT_WEBP && Image::webp_unpacker) {
+			image = Image::webp_unpacker(packed);
+		}
+		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), Ref<Image>());
+		if (image->get_format() != image_format) {
+			image->convert(image_format);
+		}
+		if (mipmaps == 0) {
+			for (int j = 0; j < p_level; j++) {
+				image->shrink_x2();
+			}
+			return image;
+		}
+		if (first.is_null()) {
+			first = image;
+		}
+		chain.append_array(image->get_data());
+	}
+	ERR_FAIL_COND_V(first.is_null(), Ref<Image>());
+	return Image::create_from_data(first->get_width(), first->get_height(), true, image_format, chain);
+}
+
+bool CompressedTexture2D::_load_streamed(const String &p_path) {
+	TextureStreaming *streaming = TextureStreaming::get_singleton();
+	if (!streaming || !streaming->is_active()) {
+		return false;
+	}
+	int file_width;
+	int file_height;
+	DataFormat data_format;
+	uint32_t mipmaps;
+	Image::Format file_format;
+	{
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+		if (f.is_null() || !_read_streaming_header(f, file_width, file_height, data_format, mipmaps, file_format)) {
+			return false;
+		}
+	}
+	const int level = streaming->get_first_level(file_width, file_height, file_format, mipmaps > 0);
+	if (level < 0) {
+		return false;
+	}
+	Ref<Image> image = _load_level(p_path, level);
+	if (image.is_null() || image->is_empty()) {
+		return false;
+	}
+
+	alpha_cache.unref();
+	if (streaming_entry) {
+		streaming->unregister_texture(texture);
+		streaming_entry = nullptr;
+	}
+	RID new_texture = RS::get_singleton()->texture_2d_create(image);
+	if (texture.is_valid()) {
+		RS::get_singleton()->texture_replace(texture, new_texture);
+	} else {
+		texture = new_texture;
+	}
+	w = file_width;
+	h = file_height;
+	format = file_format;
+	path_to_file = p_path;
+	RS::get_singleton()->texture_set_size_override(texture, w, h);
+	if (get_path().is_empty()) {
+		RS::get_singleton()->texture_set_path(texture, p_path);
+	}
+	streaming_entry = streaming->register_texture(texture, p_path, w, h, format, mipmaps > 0, level, &CompressedTexture2D::_load_level);
+	notify_property_list_changed();
+	emit_changed();
+	return true;
+}
+
 Error CompressedTexture2D::load(const String &p_path) {
+	if (_load_streamed(p_path)) {
+		return OK;
+	}
+	if (streaming_entry) {
+		TextureStreaming::get_singleton()->unregister_texture(texture);
+		streaming_entry = nullptr;
+	}
+
 	int lw, lh;
 	Ref<Image> image;
 	image.instantiate();
@@ -219,6 +357,7 @@ void CompressedTexture2D::draw(RID p_canvas_item, const Point2 &p_pos, const Col
 	if ((w | h) == 0) {
 		return;
 	}
+	_require_full();
 	RenderingServer::get_singleton()->canvas_item_add_texture_rect(p_canvas_item, Rect2(p_pos, Size2(w, h)), texture, false, p_modulate, p_transpose);
 }
 
@@ -226,6 +365,7 @@ void CompressedTexture2D::draw_rect(RID p_canvas_item, const Rect2 &p_rect, bool
 	if ((w | h) == 0) {
 		return;
 	}
+	_require_full();
 	RenderingServer::get_singleton()->canvas_item_add_texture_rect(p_canvas_item, p_rect, texture, p_tile, p_modulate, p_transpose);
 }
 
@@ -233,6 +373,7 @@ void CompressedTexture2D::draw_rect_region(RID p_canvas_item, const Rect2 &p_rec
 	if ((w | h) == 0) {
 		return;
 	}
+	_require_full();
 	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_canvas_item, p_rect, texture, p_src_rect, p_modulate, p_transpose, p_clip_uv);
 }
 
@@ -241,6 +382,9 @@ bool CompressedTexture2D::has_alpha() const {
 }
 
 Ref<Image> CompressedTexture2D::get_image() const {
+	if (streaming_entry) {
+		return _load_level(path_to_file, 0); // The one in memory may be a small one.
+	}
 	if (texture.is_valid()) {
 		return RS::get_singleton()->texture_2d_get(texture);
 	} else {
@@ -460,6 +604,9 @@ void CompressedTexture2D::_bind_methods() {
 }
 
 CompressedTexture2D::~CompressedTexture2D() {
+	if (streaming_entry && TextureStreaming::get_singleton()) {
+		TextureStreaming::get_singleton()->unregister_texture(texture);
+	}
 	if (texture.is_valid()) {
 		ERR_FAIL_NULL(RenderingServer::get_singleton());
 		RS::get_singleton()->free_rid(texture);

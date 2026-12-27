@@ -148,6 +148,7 @@ private:
 			Transform3D mesh_to_skeleton_xform;
 
 			Vector4 uv_scale;
+			float uv_density = 0.0f; // Texture repetitions per meter; 0 when unknown.
 
 			RID blend_shape_buffer;
 			uint32_t blend_shape_buffer_size = 0;
@@ -228,6 +229,7 @@ private:
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
 	// Builds the surface BLAS if needed; returns nullptr when untraceable.
 	Mesh::Surface *_ensure_surface_blas(RID p_mesh, int p_surface);
+	static float _compute_uv_density(const RenderingServerTypes::SurfaceData &p_data);
 	void _extract_surface_shading_data(Mesh::Surface *p_surface, const RenderingServerTypes::SurfaceData &p_data);
 
 	void _mesh_instance_clear(MeshInstance *mi);
@@ -525,6 +527,10 @@ public:
 			r_index_count = s->lods[current_lod].index_count;
 			return current_lod + 1;
 		}
+	}
+
+	_FORCE_INLINE_ float mesh_surface_get_uv_density(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->uv_density;
 	}
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {

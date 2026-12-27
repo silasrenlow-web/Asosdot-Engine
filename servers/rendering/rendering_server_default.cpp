@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/texture_streaming.h"
 
 #ifndef XR_DISABLED
 #include "servers/xr/xr_server.h"
@@ -76,6 +77,10 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->begin_frame(frame_step);
+
+	if (TextureStreaming::get_singleton()) {
+		TextureStreaming::get_singleton()->update(); // Before materials are updated for this frame.
+	}
 
 	TIMESTAMP_BEGIN()
 
@@ -262,6 +267,10 @@ void RenderingServerDefault::_init() {
 }
 
 void RenderingServerDefault::_finish() {
+	if (TextureStreaming::get_singleton()) {
+		TextureStreaming::get_singleton()->finish();
+	}
+
 	if (test_cube.is_valid()) {
 		free_rid(test_cube);
 	}

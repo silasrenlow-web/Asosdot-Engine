@@ -876,6 +876,12 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	bool uses_global_textures = false;
 	global_textures_pass++;
 
+	TextureStreaming *streaming = TextureStreaming::get_singleton();
+	if (streaming && !streaming->is_active()) {
+		streaming = nullptr;
+	}
+	streamed_textures.clear();
+
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
 		int uniform_array_size = p_texture_uniforms[i].array_size;
@@ -1002,6 +1008,15 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 					if (tex->render_target) {
 						tex->render_target->was_used = true;
 						render_target_cache.push_back(tex->render_target);
+					}
+					if (streaming) {
+						if (TextureStreaming::Entry *entry = streaming->get_entry(textures[j])) {
+							if (p_3d_material && !reads_texels) {
+								streamed_textures.push_back(entry);
+							} else {
+								entry->pinned.set();
+							}
+						}
 					}
 				}
 				if (rd_texture.is_null()) {
@@ -1152,7 +1167,39 @@ void MaterialStorage::MaterialData::free_parameters_uniform_set(RID p_uniform_se
 	}
 }
 
+void MaterialStorage::MaterialData::_report_streaming(float p_pixels_per_meter, float p_uv_density) {
+	float density = 1.0f;
+	if (streaming_triplanar) {
+		density = streaming_uv_scale;
+	} else if (streaming_known_uv) {
+		density = (p_uv_density > 0.0f ? p_uv_density : 1.0f) * streaming_uv_scale;
+	} else {
+		// A custom shader may stretch its textures in ways that cannot be seen from here.
+		density = p_uv_density > 0.0f ? MIN(p_uv_density, 0.25f) : 0.25f;
+	}
+	const float texels = p_pixels_per_meter / MAX(density, 0.0001f);
+	for (TextureStreaming::Entry *entry : streamed_textures) {
+		entry->wanted = MAX(entry->wanted, texels);
+	}
+}
+
 bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material) {
+	if (p_3d_material) {
+		// The built-in materials say how often their textures repeat.
+		streaming_known_uv = p_uniforms.has(SNAME("uv1_scale"));
+		streaming_triplanar = p_uniforms.has(SNAME("uv1_blend_sharpness"));
+		streaming_uv_scale = 1.0f;
+		if (HashMap<StringName, Variant>::ConstIterator scale = p_parameters.find(SNAME("uv1_scale"))) {
+			const Vector3 s = Vector3(scale->value).abs();
+			streaming_uv_scale = streaming_triplanar ? MIN(s.x, MIN(s.y, s.z)) : MIN(s.x, s.y);
+		}
+		for (const StringName &frames : { SNAME("particles_anim_h_frames"), SNAME("particles_anim_v_frames") }) {
+			if (HashMap<StringName, Variant>::ConstIterator count = p_uniforms.has(frames) ? p_parameters.find(frames) : HashMap<StringName, Variant>::ConstIterator()) {
+				streaming_uv_scale = MIN(streaming_uv_scale, 1.0f / MAX(1.0f, float(count->value)));
+			}
+		}
+	}
+
 	if ((uint32_t)ubo_data[p_use_linear_color].size() != p_ubo_size) {
 		p_uniform_dirty = true;
 		if (uniform_buffer[p_use_linear_color].is_valid()) {
@@ -2277,6 +2324,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	if (shader->data) {
 		shader->data->set_path_hint(shader->path_hint);
 		shader->data->set_code(p_code);
+		shader->data->reads_texels = p_code.contains("texelFetch(") || p_code.contains("textureSize(");
 	}
 
 	for (Material *E : shader->owners) {
@@ -2437,6 +2485,7 @@ void MaterialStorage::_update_queued_materials() {
 		bool uniforms_changed = false;
 
 		if (material->data) {
+			material->data->reads_texels = material->shader && material->shader->data && material->shader->data->reads_texels;
 			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
 		}
 		material->texture_dirty = false;

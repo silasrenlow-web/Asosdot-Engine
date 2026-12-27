@@ -74,6 +74,8 @@ class DisplayServerAppleEmbedded : public DisplayServer {
 
 	DisplayServerEnums::ScreenOrientation screen_orientation;
 
+	DisplayServerEnums::MouseMode mouse_mode = DisplayServerEnums::MOUSE_MODE_VISIBLE;
+
 	ObjectID window_attached_instance_id;
 
 	Callable window_event_callback;
@@ -227,6 +229,11 @@ public:
 	virtual DisplayServerEnums::VSyncMode window_get_vsync_mode(DisplayServerEnums::WindowID p_vsync_mode) const override;
 
 	virtual bool is_touchscreen_available() const override;
+
+	// There is no pointer to capture, but games use the mouse mode to tell looking around from pointing at
+	// things, and touch controls need to know which of the two is wanted. So remember what the game asked for.
+	virtual void mouse_set_mode(DisplayServerEnums::MouseMode p_mode) override { mouse_mode = p_mode; }
+	virtual DisplayServerEnums::MouseMode mouse_get_mode() const override { return mouse_mode; }
 
 	virtual void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) override;
 	virtual void virtual_keyboard_hide() override;

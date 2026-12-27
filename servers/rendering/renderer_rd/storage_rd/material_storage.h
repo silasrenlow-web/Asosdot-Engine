@@ -39,6 +39,7 @@
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/storage/material_storage.h"
 #include "servers/rendering/storage/utilities.h"
+#include "servers/rendering/texture_streaming.h"
 
 struct Projection;
 
@@ -70,6 +71,7 @@ public:
 		String path;
 		HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> uniforms;
 		HashMap<StringName, HashMap<int, RID>> default_texture_params;
+		bool reads_texels = false; // Uses texelFetch() or textureSize(), so the full textures are needed.
 
 		virtual void set_path_hint(const String &p_hint);
 		virtual void set_default_texture_parameter(const StringName &p_name, RID p_texture, int p_index);
@@ -96,6 +98,15 @@ public:
 		void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color);
 		void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material);
 		void set_as_used();
+
+		/// Tells texture streaming how many pixels one repetition of the textures covers.
+		/// p_uv_density: texture repetitions per meter of the mesh, 0 when unknown.
+		_FORCE_INLINE_ void report_streaming(float p_pixels_per_meter, float p_uv_density) {
+			if (streamed_textures.is_empty()) {
+				return;
+			}
+			_report_streaming(p_pixels_per_meter, p_uv_density);
+		}
 		RID get_default_texture_id(ShaderLanguage::DataType p_type, ShaderLanguage::ShaderNode::Uniform::Hint p_hint);
 
 		virtual void set_render_priority(int p_priority) = 0;
@@ -120,6 +131,14 @@ public:
 		Vector<uint8_t> ubo_data[2]; // 0: linear buffer; 1: sRGB buffer.
 		RID uniform_buffer[2]; // 0: linear buffer; 1: sRGB buffer.
 		Vector<RID> texture_cache;
+
+		// Texture streaming.
+		LocalVector<TextureStreaming::Entry *> streamed_textures;
+		float streaming_uv_scale = 1.0f;
+		bool streaming_triplanar = false;
+		bool streaming_known_uv = false;
+		bool reads_texels = false;
+		void _report_streaming(float p_pixels_per_meter, float p_uv_density);
 	};
 
 	struct Samplers {

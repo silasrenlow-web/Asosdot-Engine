@@ -3530,6 +3530,30 @@
 		<member name="rendering/textures/lossless_compression/force_png" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the texture importer will import lossless textures using the PNG format. Otherwise, it will default to using WebP.
 		</member>
+		<member name="rendering/textures/streaming/decal_texture_size" type="int" setter="" getter="" default="1024">
+			The largest size for textures of [Decal]s and light projectors while streaming is on. See [member TextureStreaming.decal_texture_size].
+		</member>
+		<member name="rendering/textures/streaming/decal_texture_size.mobile" type="int" setter="" getter="" default="512">
+			Mobile override for [member rendering/textures/streaming/decal_texture_size].
+		</member>
+		<member name="rendering/textures/streaming/detail_bias" type="float" setter="" getter="" default="0.0">
+			Mipmap levels to load more or less than what the view asks for. See [member TextureStreaming.detail_bias].
+		</member>
+		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures are streamed: only the detail that can be seen is kept in memory. See [TextureStreaming].
+		</member>
+		<member name="rendering/textures/streaming/enabled.mobile" type="bool" setter="" getter="" default="true">
+			Mobile override for [member rendering/textures/streaming/enabled].
+		</member>
+		<member name="rendering/textures/streaming/initial_size" type="int" setter="" getter="" default="256">
+			The size that streamed textures are first loaded with, in pixels. Smaller textures are not streamed.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_mb" type="int" setter="" getter="" default="1024">
+			Memory for streamed textures in megabytes. [code]0[/code] means no limit. See [member TextureStreaming.memory_budget_mb].
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_mb.mobile" type="int" setter="" getter="" default="256">
+			Mobile override for [member rendering/textures/streaming/memory_budget_mb].
+		</member>
 		<member name="rendering/textures/vram_compression/cache_gpu_compressor" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU texture compressor will cache the local RenderingDevice and its resources (shaders and pipelines), making subsequent imports faster at the cost of increased memory usage.
 		</member>
