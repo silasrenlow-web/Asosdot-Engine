@@ -2876,6 +2876,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	}
 
 	GLOBAL_DEF("display/window/ios/allow_high_refresh_rate", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/ios/max_screen_lines", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 0);
 	GLOBAL_DEF("display/window/ios/hide_home_indicator", true);
 	GLOBAL_DEF("display/window/ios/hide_status_bar", true);
 	GLOBAL_DEF("display/window/ios/suppress_ui_gesture", true);

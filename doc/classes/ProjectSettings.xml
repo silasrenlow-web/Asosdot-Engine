@@ -1012,6 +1012,9 @@
 		<member name="display/window/ios/hide_status_bar" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the status bar is hidden while the app is running.
 		</member>
+		<member name="display/window/ios/max_screen_lines" type="int" setter="" getter="" default="0">
+			The most lines (pixels along the short side of the screen) that are drawn on an iOS device. A screen with more pixels than this gets a smaller picture that is stretched over it, which saves a lot of memory and GPU time, also for the 2D parts and the effects that [member Viewport.scaling_3d_scale] does not make cheaper. [code]0[/code] uses every pixel of the screen.
+		</member>
 		<member name="display/window/ios/suppress_ui_gesture" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], it will require two swipes to access iOS UI that uses gestures.
 			[b]Note:[/b] This setting has no effect on the home indicator if [code]hide_home_indicator[/code] is [code]true[/code].
@@ -3483,6 +3486,9 @@
 		</member>
 		<member name="rendering/shading/overrides/force_lambert_over_burley.mobile" type="bool" setter="" getter="" default="true">
 			Lower-end override for [member rendering/shading/overrides/force_lambert_over_burley] on mobile devices, due to performance concerns or driver support.
+		</member>
+		<member name="rendering/shading/overrides/force_simple_shading" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], every [BaseMaterial3D] is drawn with only its color, its texture and its emission: no normal maps, no metal, no roughness and no reflections. Hundreds of different materials then share a handful of shaders, which saves much memory and GPU time on old phones. The materials themselves do not change. Can be changed while the game runs with [method RenderingServer.set_simple_shading].
 		</member>
 		<member name="rendering/shading/overrides/force_vertex_shading" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], forces vertex shading for all rendering. This can increase performance a lot, but also reduces quality immensely. Can be used to optimize performance on low-end mobile devices.

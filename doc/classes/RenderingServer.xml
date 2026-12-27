@@ -2198,6 +2198,12 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
+		<method name="is_simple_shading" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while simple shading is on. See [method set_simple_shading].
+			</description>
+		</method>
 		<method name="lens_flare_create">
 			<return type="RID" />
 			<description>
@@ -3978,6 +3984,14 @@
 			<param index="0" name="color" type="Color" />
 			<description>
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
+			</description>
+		</method>
+		<method name="set_simple_shading">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Draws every [BaseMaterial3D] with only its color, its texture and its emission. See [member ProjectSettings.rendering/shading/overrides/force_simple_shading].
+				[b]Note:[/b] Materials that are already loaded keep their look until one of their properties that needs another shader changes. Call this before the scene is loaded.
 			</description>
 		</method>
 		<method name="shader_create">

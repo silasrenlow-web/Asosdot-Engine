@@ -661,10 +661,97 @@ void BaseMaterial3D::finish_shaders() {
 	shader_names = nullptr;
 }
 
+/// While simple shading is on, a material is built as if it only had its colour, its texture and its glow. That way
+/// hundreds of different materials need only a handful of shaders. The properties themselves do not change.
+class BaseMaterial3D::SimpleLook {
+	BaseMaterial3D *material = nullptr;
+	bool features[FEATURE_MAX];
+	bool flags[FLAG_MAX];
+	TextureFilter texture_filter;
+	Transparency transparency;
+	DiffuseMode diffuse_mode;
+	SpecularMode specular_mode;
+	DetailUV detail_uv;
+	BlendMode detail_blend_mode;
+	EmissionOperator emission_op;
+	TextureChannel roughness_texture_channel;
+	AlphaAntiAliasing alpha_antialiasing_mode;
+	RainMode rain_mode;
+	bool deep_parallax;
+	bool proximity_fade_enabled;
+
+	void _swap() {
+		for (int i = 0; i < FEATURE_MAX; i++) {
+			SWAP(material->features[i], features[i]);
+		}
+		for (int i = 0; i < FLAG_MAX; i++) {
+			SWAP(material->flags[i], flags[i]);
+		}
+		SWAP(material->texture_filter, texture_filter);
+		SWAP(material->transparency, transparency);
+		SWAP(material->diffuse_mode, diffuse_mode);
+		SWAP(material->specular_mode, specular_mode);
+		SWAP(material->detail_uv, detail_uv);
+		SWAP(material->detail_blend_mode, detail_blend_mode);
+		SWAP(material->emission_op, emission_op);
+		SWAP(material->roughness_texture_channel, roughness_texture_channel);
+		SWAP(material->alpha_antialiasing_mode, alpha_antialiasing_mode);
+		SWAP(material->rain_mode, rain_mode);
+		SWAP(material->deep_parallax, deep_parallax);
+		SWAP(material->proximity_fade_enabled, proximity_fade_enabled);
+	}
+
+public:
+	bool is_active() const { return material != nullptr; }
+
+	SimpleLook(BaseMaterial3D *p_material) {
+		if (!RenderingServer::is_simple_shading()) {
+			return;
+		}
+		material = p_material;
+		for (int i = 0; i < FEATURE_MAX; i++) {
+			features[i] = i == FEATURE_EMISSION && material->features[i];
+		}
+		for (int i = 0; i < FLAG_MAX; i++) {
+			flags[i] = material->flags[i];
+		}
+		for (Flags flag : { FLAG_AO_ON_UV2, FLAG_DONT_RECEIVE_SHADOWS, FLAG_INVERT_HEIGHTMAP, FLAG_SUBSURFACE_MODE_SKIN, FLAG_DISABLE_SPECULAR_OCCLUSION, FLAG_UV2_USE_TRIPLANAR, FLAG_UV2_USE_WORLD_TRIPLANAR }) {
+			flags[flag] = false;
+		}
+		const bool nearest = material->texture_filter == TEXTURE_FILTER_NEAREST || material->texture_filter == TEXTURE_FILTER_NEAREST_WITH_MIPMAPS || material->texture_filter == TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC;
+		texture_filter = nearest ? TEXTURE_FILTER_NEAREST_WITH_MIPMAPS : TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
+		transparency = material->transparency;
+		if (transparency == TRANSPARENCY_ALPHA_HASH || transparency == TRANSPARENCY_ALPHA_DEPTH_PRE_PASS) {
+			transparency = TRANSPARENCY_ALPHA_SCISSOR;
+		}
+		diffuse_mode = DIFFUSE_LAMBERT;
+		specular_mode = SPECULAR_DISABLED;
+		detail_uv = DETAIL_UV_1;
+		detail_blend_mode = BLEND_MODE_MIX;
+		emission_op = features[FEATURE_EMISSION] ? material->emission_op : EMISSION_OP_ADD;
+		roughness_texture_channel = TEXTURE_CHANNEL_RED;
+		alpha_antialiasing_mode = ALPHA_ANTIALIASING_OFF;
+		rain_mode = RainMode(0);
+		deep_parallax = false;
+		proximity_fade_enabled = false;
+		_swap();
+	}
+
+	~SimpleLook() {
+		if (material) {
+			_swap();
+		}
+	}
+};
+
 void BaseMaterial3D::_update_shader() {
 	if (!_is_initialized()) {
 		_mark_ready();
 	}
+
+	// Puts everything back at the end of this function.
+	SimpleLook simple_look(this);
+	const bool simple = simple_look.is_active();
 
 	MaterialKey mk = _compute_key();
 	if (mk == current_key) {
@@ -1005,7 +1092,9 @@ uniform float msdf_outline_size : hint_range(0.0, 250.0, 1.0);
 	code += "uniform ivec2 albedo_texture_size;\n";
 	code += "uniform float point_size : hint_range(0.1, 128.0, 0.1);\n";
 
-	if (!orm) {
+	if (simple) {
+		// No metal, no roughness: their textures are not even loaded.
+	} else if (!orm) {
 		code += vformat(R"(
 uniform float roughness : hint_range(0.0, 1.0);
 uniform sampler2D texture_metallic : hint_default_white, %s;
@@ -1678,7 +1767,9 @@ void fragment() {)";
 	}
 	code += "	ALBEDO = albedo.rgb * albedo_tex.rgb;\n";
 
-	if (!orm) {
+	if (simple) {
+		code += "	METALLIC = 0.0;\n	SPECULAR = 0.0;\n	ROUGHNESS = 1.0;\n";
+	} else if (!orm) {
 		if (flags[FLAG_UV1_USE_TRIPLANAR]) {
 			code += R"(
 	float metallic_tex = dot(triplanar_texture(texture_metallic, uv1_power_normal, uv1_triplanar_pos), metallic_texture_channel);

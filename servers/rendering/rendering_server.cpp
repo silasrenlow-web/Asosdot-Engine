@@ -3242,6 +3242,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("rain_set_occlusion", "rain", "heightfield", "transform"), &RenderingServer::rain_set_occlusion);
 	ClassDB::bind_method(D_METHOD("rain_set_ripple_texture", "rain", "texture_array", "fps", "size"), &RenderingServer::rain_set_ripple_texture);
 	ClassDB::bind_method(D_METHOD("rain_set_flash", "rain", "energy", "color"), &RenderingServer::rain_set_flash);
+	ClassDB::bind_method(D_METHOD("set_simple_shading", "enabled"), &RenderingServer::set_simple_shading);
+	ClassDB::bind_static_method("RenderingServer", D_METHOD("is_simple_shading"), &RenderingServer::is_simple_shading);
 	ClassDB::bind_method(D_METHOD("rain_set_quality", "quality"), &RenderingServer::rain_set_quality);
 	ClassDB::bind_method(D_METHOD("rain_get_quality"), &RenderingServer::rain_get_quality);
 
@@ -3800,6 +3802,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/voxel_gi/quality", PROPERTY_HINT_ENUM, "Low (4 Cones - Fast),High (6 Cones - Slow)"), 0);
 
 	GLOBAL_DEF_RST("rendering/shading/overrides/force_vertex_shading", false);
+	simple_shading = GLOBAL_DEF_RST("rendering/shading/overrides/force_simple_shading", false);
 	GLOBAL_DEF("rendering/shading/overrides/force_lambert_over_burley", false);
 	GLOBAL_DEF("rendering/shading/overrides/force_lambert_over_burley.mobile", true);
 

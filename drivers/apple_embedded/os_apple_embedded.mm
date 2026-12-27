@@ -55,6 +55,7 @@
 #import <CoreText/CoreText.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#include <os/proc.h>
 #include <sys/sysctl.h>
 
 #include <iterator>
@@ -510,6 +511,16 @@ static const _ModelInfo _models[] = {
 	{ { "iPhone18,3" }, "Apple A19" },
 	{ { "iPhone18,1", "iPhone18,2", "iPhone18,4" }, "Apple A19 Pro" },
 };
+
+Dictionary OS_AppleEmbedded::get_memory_info() const {
+	Dictionary info = OS_Unix::get_memory_info();
+	info["physical"] = int64_t([NSProcessInfo processInfo].physicalMemory);
+	// How much this app may still take before the system ends it.
+	const int64_t available = int64_t(os_proc_available_memory());
+	info["free"] = available;
+	info["available"] = available;
+	return info;
+}
 
 String OS_AppleEmbedded::get_processor_name() const {
 #if defined(IOS_SIMULATOR) || defined(VISIONOS_SIMULATOR)

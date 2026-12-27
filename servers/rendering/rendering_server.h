@@ -64,6 +64,7 @@ class RenderingDevice;
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
+	static inline bool simple_shading = false;
 	static RenderingServer *singleton;
 
 	int mm_policy = 0;
@@ -771,6 +772,10 @@ public:
 	virtual void rain_set_occlusion(RID p_rain, RID p_heightfield, const Transform3D &p_transform) = 0;
 	virtual void rain_set_ripple_texture(RID p_rain, RID p_texture_array, float p_fps, float p_size) = 0;
 	virtual void rain_set_flash(RID p_rain, float p_energy, const Color &p_color) = 0;
+	// Simple shading: plain colour and light, few shaders. See the project setting rendering/shading/overrides/force_simple_shading.
+	static bool is_simple_shading() { return simple_shading; }
+	void set_simple_shading(bool p_enabled) { simple_shading = p_enabled; }
+
 	virtual void rain_set_quality(RSE::RainQuality p_quality) = 0;
 	virtual RSE::RainQuality rain_get_quality() const = 0;
 

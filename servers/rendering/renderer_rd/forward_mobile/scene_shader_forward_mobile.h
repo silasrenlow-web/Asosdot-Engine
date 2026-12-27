@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
 
 namespace RendererSceneRenderImplementation {
@@ -67,7 +68,7 @@ public:
 	_FORCE_INLINE_ static ShaderCount shader_count_for(uint32_t p_count) {
 		if (p_count == 0) {
 			return SHADER_COUNT_NONE;
-		} else if (p_count == 1) {
+		} else if (p_count == 1 && !RenderingServer::is_simple_shading()) { // Simple shading saves shaders: one for any number.
 			return SHADER_COUNT_SINGLE;
 		} else {
 			return SHADER_COUNT_MULTIPLE;

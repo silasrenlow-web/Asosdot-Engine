@@ -44,6 +44,10 @@ class String;
 
 @end
 
+/// How many pixels are drawn for each point of the screen. Less than the screen has while the project setting
+/// display/window/ios/max_screen_lines limits it: the picture is stretched then.
+CGFloat GDTScreenScale();
+
 @interface GDTView : UIView
 
 @property(assign, nonatomic) id<GDTViewRendererProtocol> renderer;

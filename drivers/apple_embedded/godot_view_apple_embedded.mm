@@ -42,6 +42,22 @@
 static const int max_touches = 32;
 static const float earth_gravity = 9.80665;
 
+#if !defined(VISIONOS_ENABLED)
+CGFloat GDTScreenScale() {
+	static CGFloat scale = 0.0;
+	if (scale == 0.0) {
+		UIScreen *screen = [UIScreen mainScreen];
+		scale = screen.scale;
+		const int max_lines = GLOBAL_GET("display/window/ios/max_screen_lines");
+		const CGFloat lines = MIN(screen.bounds.size.width, screen.bounds.size.height);
+		if (max_lines > 0 && lines > 0.0) {
+			scale = MIN(scale, max_lines / lines);
+		}
+	}
+	return scale;
+}
+#endif
+
 @interface GDTView () {
 	UITouch *godot_touches[max_touches];
 	CGFloat last_edr_headroom;
@@ -124,7 +140,7 @@ static const float earth_gravity = 9.80665;
 	last_edr_headroom = 0.0;
 
 #if !defined(VISIONOS_ENABLED)
-	self.contentScaleFactor = [UIScreen mainScreen].scale;
+	self.contentScaleFactor = GDTScreenScale();
 #endif
 
 	if (@available(iOS 17.0, *)) {

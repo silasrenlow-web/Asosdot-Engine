@@ -32,6 +32,8 @@
 
 #import "device_metrics.h"
 
+#import "drivers/apple_embedded/godot_view_apple_embedded.h"
+
 #import <UIKit/UIKit.h>
 #import <sys/utsname.h>
 
@@ -118,7 +120,7 @@ float DisplayServerIOS::screen_get_scale(int p_screen) const {
 	int screen_count = get_screen_count();
 	ERR_FAIL_INDEX_V(p_screen, screen_count, 1.0f);
 
-	return [UIScreen mainScreen].scale;
+	return GDTScreenScale();
 }
 
 bool DisplayServerIOS::_screen_hdr_is_supported() const {

@@ -427,6 +427,8 @@ private:
 
 	MaterialKey current_key;
 
+	class SimpleLook;
+
 	_FORCE_INLINE_ MaterialKey _compute_key() const {
 		MaterialKey mk;
 
