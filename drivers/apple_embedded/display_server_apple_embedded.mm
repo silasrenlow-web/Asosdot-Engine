@@ -48,6 +48,11 @@
 
 static const float kDisplayServerIOSAcceleration = 1.f;
 
+// Not `Size2i * scale`: that multiplies by a whole number, and display/window/ios/max_screen_lines makes scales like 0.88.
+static Size2i points_to_pixels(double p_width, double p_height, double p_scale) {
+	return Size2i(int(Math::round(p_width * p_scale)), int(Math::round(p_height * p_scale)));
+}
+
 DisplayServerAppleEmbedded *DisplayServerAppleEmbedded::get_singleton() {
 	return (DisplayServerAppleEmbedded *)DisplayServer::get_singleton();
 }
@@ -137,7 +142,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
 			return;
 		}
 
-		Size2i size = Size2i(layer.bounds.size.width, layer.bounds.size.height) * screen_get_max_scale();
+		Size2i size = points_to_pixels(layer.bounds.size.width, layer.bounds.size.height, screen_get_max_scale());
 		rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, size.width, size.height);
 		rendering_context->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
 
@@ -486,8 +491,8 @@ Rect2i DisplayServerAppleEmbedded::get_display_safe_area() const {
 		insets = [view safeAreaInsets];
 	}
 	float scale = screen_get_scale();
-	Size2i insets_position = Size2i(insets.left, insets.top) * scale;
-	Size2i insets_size = Size2i(insets.left + insets.right, insets.top + insets.bottom) * scale;
+	Size2i insets_position = points_to_pixels(insets.left, insets.top, scale);
+	Size2i insets_size = points_to_pixels(insets.left + insets.right, insets.top + insets.bottom, scale);
 	return Rect2i(screen_get_position() + insets_position, screen_get_size() - insets_size);
 }
 
@@ -518,7 +523,7 @@ Size2i DisplayServerAppleEmbedded::screen_get_size(int p_screen) const {
 		return Size2i();
 	}
 
-	return Size2i(layer.bounds.size.width, layer.bounds.size.height) * screen_get_scale(p_screen);
+	return points_to_pixels(layer.bounds.size.width, layer.bounds.size.height, screen_get_scale(p_screen));
 }
 
 Rect2i DisplayServerAppleEmbedded::screen_get_usable_rect(int p_screen) const {
@@ -616,7 +621,7 @@ void DisplayServerAppleEmbedded::window_set_size(const Size2i p_size, DisplaySer
 
 Size2i DisplayServerAppleEmbedded::window_get_size(DisplayServerEnums::WindowID p_window) const {
 	CGRect viewBounds = GDTAppDelegateService.viewController.view.bounds;
-	return Size2i(viewBounds.size.width, viewBounds.size.height) * screen_get_max_scale();
+	return points_to_pixels(viewBounds.size.width, viewBounds.size.height, screen_get_max_scale());
 }
 
 Size2i DisplayServerAppleEmbedded::window_get_size_with_decorations(DisplayServerEnums::WindowID p_window) const {
@@ -804,7 +809,7 @@ bool DisplayServerAppleEmbedded::screen_is_kept_on() const {
 }
 
 void DisplayServerAppleEmbedded::resize_window(CGSize viewSize) {
-	Size2i size = Size2i(viewSize.width, viewSize.height) * screen_get_max_scale();
+	Size2i size = points_to_pixels(viewSize.width, viewSize.height, screen_get_max_scale());
 
 #if defined(RD_ENABLED)
 	if (rendering_context) {
