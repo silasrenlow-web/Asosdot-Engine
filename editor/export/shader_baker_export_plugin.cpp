@@ -38,6 +38,7 @@
 #include "editor/editor_node.h"
 #include "scene/3d/label_3d.h"
 #include "scene/3d/sprite_3d.h"
+#include "scene/resources/shader.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
@@ -118,6 +119,7 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	to_hash.append(GODOT_VERSION_HASH);
 	to_hash.append("[Renderer]");
 	to_hash.append(shader_cache_renderer_name);
+	to_hash.append("[ShaderFiles]"); // Shaders without a material are included too (see _customize_resource()).
 	customization_configuration_hash = to_hash.as_string().hash64();
 
 	BitField<RenderingShaderLibrary::FeatureBits> renderer_features = {};
@@ -288,6 +290,20 @@ Ref<Resource> ShaderBakerExportPlugin::_customize_resource(const Ref<Resource> &
 				if (shader_version_pair.first != nullptr) {
 					_customize_shader_version(shader_version_pair.first, shader_version_pair.second);
 				}
+			}
+		}
+		return Ref<Resource>();
+	}
+
+	// A shader file on its own. Scripts often give it to a material that they create, and no saved material shows it then.
+	Ref<Shader> shader = p_resource;
+	if (shader.is_valid()) {
+		RID shader_rid = shader->get_rid();
+		RendererRD::MaterialStorage::ShaderData *shader_data = shader_rid.is_valid() ? singleton->shader_get_data(shader_rid) : nullptr;
+		if (shader_data != nullptr) {
+			Pair<ShaderRD *, RID> shader_version_pair = shader_data->get_native_shader_and_version();
+			if (shader_version_pair.first != nullptr) {
+				_customize_shader_version(shader_version_pair.first, shader_version_pair.second);
 			}
 		}
 	}

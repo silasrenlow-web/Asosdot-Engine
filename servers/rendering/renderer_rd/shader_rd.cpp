@@ -167,8 +167,9 @@ void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, con
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
+	// The commit is not part of this, unlike upstream: baked shaders would only be found by an export template of the very
+	// same commit as the editor. What they are made of is: the code here, the generated code (_version_get_sha1()) and
+	// the format of the container.
 	tohash.append("[Vertex]");
 	tohash.append(p_vertex_code ? p_vertex_code : "");
 	tohash.append("[Fragment]");
@@ -204,8 +205,6 @@ void ShaderRD::setup_raytracing(const char *p_raygen_code, const char *p_any_hit
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
 	tohash.append("[Raygen]");
 	tohash.append(p_raygen_code ? p_raygen_code : "");
 	tohash.append("[AnyHit]");
